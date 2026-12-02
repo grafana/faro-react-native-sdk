@@ -1,5 +1,17 @@
 # Changelog
 
+## [4.0.1](https://github.com/grafana/faro-react-native-sdk/compare/faro-react-native-tracing-v4.0.0...faro-react-native-tracing-v4.0.1) (2026-12-02)
+
+### Bug Fixes
+
+- **deps:** update patch updates ([#271](https://github.com/grafana/faro-react-native-sdk/issues/271)) ([091ddba](https://github.com/grafana/faro-react-native-sdk/commit/091ddba525a5b3bcd00312fa9dc2353e8568916b))
+
+### Dependencies
+
+- The following workspace dependencies were updated
+  - dependencies
+    - @grafana/faro-react-native bumped to 2.0.1
+
 ## [4.0.0](https://github.com/grafana/faro-react-native-sdk/compare/faro-react-native-tracing-v3.0.0...faro-react-native-tracing-v4.0.0) (2026-11-24)
 
 ### ⚠ BREAKING CHANGES
