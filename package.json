@@ -97,7 +97,7 @@
     "launch-editor": "2.14.2",
     "@ungap/structured-clone": "1.4.0",
     "lerna/js-yaml": "4.3.2",
-    "lerna/tar": "7.5.24",
+    "lerna/tar": "8.0.2",
     "markdownlint-cli/js-yaml": "5.4.3",
     "markdownlint-cli/minimatch": "11.0.9",
     "markdownlint/re2js": "2.10.0",
