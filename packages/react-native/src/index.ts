@@ -1,5 +1,5 @@
 // Main entry point for @grafana/faro-react-native
-// Apply PerformanceObserver polyfill first to prevent iOS bad_variant_access crash
+// Apply PerformanceObserver compatibility patches first, before any instrumentation creates observers
 import { applyPerformanceObserverPolyfill } from './util/performanceObserverPolyfill';
 applyPerformanceObserverPolyfill();
 export { initializeFaro } from './initialize';
@@ -72,6 +72,14 @@ export type {
 export { getPageMeta } from './metas/page';
 export { getScreenMeta } from './metas/screen';
 export { getSdkMeta } from './metas/sdk';
+export type {
+  ConnectionType,
+  DynamicDeviceStateGroups,
+  DynamicDeviceStateOptions,
+  DynamicMetaDevice,
+  MetaNetwork,
+  ThermalState,
+} from './metas/dynamicDeviceState';
 export { FARO_REACT_NATIVE_NPM_VERSION } from './generated/faroRNPackageMeta';
 
 // Export transports

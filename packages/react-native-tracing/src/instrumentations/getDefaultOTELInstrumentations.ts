@@ -4,6 +4,7 @@ import { XMLHttpRequestInstrumentation } from '@opentelemetry/instrumentation-xm
 
 import type { DefaultInstrumentationsOptions, InstrumentationOption } from '../types';
 
+import { disableResourceObservers } from './disableResourceObservers';
 import {
   captureFetchUserAction,
   fetchCustomAttributeFunctionWithDefaults,
@@ -39,6 +40,7 @@ export function getDefaultOTELInstrumentations(options: DefaultInstrumentationsO
     instrumentations.push(new XMLHttpRequestInstrumentation(xhrConfig));
   }
 
+  instrumentations.flat().forEach(disableResourceObservers);
   return instrumentations;
 }
 
@@ -84,7 +86,6 @@ function createFetchInstrumentationOptions(
     ignoreNetworkEvents: true,
     // Keep this here to overwrite the defaults above if provided by the users
     ...fetchInstrumentationOptions,
-    semconvStabilityOptIn: 'http',
     // Always keep this function
     applyCustomAttributesOnSpan: fetchCustomAttributeFunctionWithDefaults(
       fetchInstrumentationOptions?.applyCustomAttributesOnSpan

@@ -1,6 +1,11 @@
+#include <time.h>
 #import "FaroReactNativeModule.h"
 #import <React/RCTBridgeModule.h>
+#if __has_include(<FaroReactNative/FaroReactNative-Swift.h>)
+#import <FaroReactNative/FaroReactNative-Swift.h>
+#else
 #import "FaroReactNative-Swift.h"
+#endif
 
 static NSLock *FaroSessionPersistenceLock(void)
 {
@@ -16,6 +21,8 @@ static NSLock *FaroSessionPersistenceLock(void)
 static __weak FaroReactNativeModule *FaroSessionPersistenceOwner;
 
 @interface FaroReactNativeModule ()
+@property (nonatomic, copy, nullable) NSDictionary<NSString *, NSNumber *> *screenMetrics;
+@property (nonatomic, strong, readonly) NSObject *dynamicDeviceStateOwner;
 - (BOOL)claimSessionPersistenceOwnership;
 - (BOOL)releaseSessionPersistenceOwnership;
 @end
@@ -23,6 +30,24 @@ static __weak FaroReactNativeModule *FaroSessionPersistenceOwner;
 @implementation FaroReactNativeModule
 
 RCT_EXPORT_MODULE(FaroReactNativeModule)
+
+// UIScreen is main-thread-only. With this, React Native creates the module on the main queue, so
+// init can cache the static screen metrics. Synchronous methods run on the JS thread.
++ (BOOL)requiresMainQueueSetup
+{
+  return YES;
+}
+
+- (instancetype)init
+{
+  if (self = [super init]) {
+    _dynamicDeviceStateOwner = [[NSObject alloc] init];
+    if ([NSThread isMainThread]) {
+      _screenMetrics = [FaroReactNative getScreenMetrics];
+    }
+  }
+  return self;
+}
 
 /// Stable process identity used to isolate persisted session chains.
 RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(getSessionProcessIdentifier)
@@ -34,6 +59,36 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(getSessionProcessIdentifier)
 RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(isMainSessionProcess)
 {
   return @([FaroReactNative isMainSessionProcess]);
+}
+
+/// Architecture the app is built for, such as "arm64" or "x86_64".
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(getCpuArchitecture)
+{
+  return [FaroReactNative getCpuArchitecture] ?: [NSNull null];
+}
+
+/// Screen width and height in physical pixels and the native scale, cached at init.
+/// Null when init did not run on the main thread.
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(getScreenMetrics)
+{
+  return self.screenMetrics ?: [NSNull null];
+}
+
+/// Starts the monitoring of the enabled groups. A group that is off registers no observer. UIDevice
+/// battery monitoring needs the main thread, so the start runs there.
+RCT_EXPORT_METHOD(startDynamicDeviceState:(BOOL)battery thermal:(BOOL)thermal network:(BOOL)network)
+{
+  NSObject *owner = self.dynamicDeviceStateOwner;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [FaroDynamicDeviceState startWithOwner:owner battery:battery thermal:thermal network:network];
+  });
+}
+
+/// Battery, thermal and network values that change while the app runs, read from a cache that
+/// system notifications keep current. Omits every value that cannot be read. There is no carrier on iOS.
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(getDynamicDeviceState)
+{
+  return [FaroDynamicDeviceState current];
 }
 
 /// Allows only one React Native runtime in a process to persist sessions.
@@ -75,6 +130,22 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(releaseSessionPersistence)
 - (void)invalidate
 {
   [self releaseSessionPersistenceOwnership];
+  [self detachDynamicDeviceState];
+}
+
+- (void)dealloc
+{
+  [self detachDynamicDeviceState];
+}
+
+/// Stops the groups that no other runtime wants. It runs on the main queue so it stays in order
+/// with `startDynamicDeviceState`. It is safe to call twice.
+- (void)detachDynamicDeviceState
+{
+  NSObject *owner = self.dynamicDeviceStateOwner;
+  dispatch_async(dispatch_get_main_queue(), ^{
+    [FaroDynamicDeviceState detachWithOwner:owner];
+  });
 }
 
 /// Synchronous method for immediate access from JavaScript
@@ -84,21 +155,27 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(getAppStartDuration)
   return @([FaroReactNative getAppStartDuration]);
 }
 
-/// Synchronous method for immediate access from JavaScript
-/// Returns current memory usage in kilobytes (RSS)
-RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(getMemoryUsage)
+/// Promise-based reads on a background queue. No process reads run on the main/JS thread.
+RCT_EXPORT_METHOD(getPerformanceSnapshot:(BOOL)cpu memory:(BOOL)memory
+                  resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject)
 {
-  return @([FaroReactNative getMemoryUsage]);
-}
-
-/// Synchronous method for immediate access from JavaScript
-/// Returns current CPU usage percentage (0-100+), or -1 on error
-/// First call returns 0 (baseline), subsequent calls return actual usage
-RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(getCpuUsage)
-{
-  double cpuUsage = [FaroReactNative getCpuUsage];
-  // Return null for error case (-1.0) to match JavaScript expectations
-  return cpuUsage < 0 ? [NSNull null] : @(cpuUsage);
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+    NSNumber *cpuTime = nil;
+    @try { if (cpu) cpuTime = [CPUInfo getCpuTimeMs]; }
+    @catch (NSException *exception) { cpuTime = nil; }
+    double elapsed = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000000.0;
+    double timestamp = [[NSDate date] timeIntervalSince1970] * 1000.0;
+    NSNumber *bytes = nil;
+    @try { if (memory) bytes = [FaroReactNative getMemoryUsage]; }
+    @catch (NSException *exception) { bytes = nil; }
+    resolve(@{
+      @"cpuTimeMs": cpuTime ?: [NSNull null],
+      @"elapsedMs": @(elapsed),
+      @"timestampMs": @(timestamp),
+      @"logicalCount": @([[NSProcessInfo processInfo] activeProcessorCount]),
+      @"memoryBytes": bytes ?: [NSNull null]
+    });
+  });
 }
 
 /// Start frame monitoring with configuration
@@ -125,23 +202,7 @@ RCT_EXPORT_METHOD(stopFrameMonitoring)
   });
 }
 
-/// Get current refresh rate
-/// @param resolve Promise resolve callback
-/// @param reject Promise reject callback
-RCT_EXPORT_METHOD(getRefreshRate:(RCTPromiseResolveBlock)resolve
-                  reject:(RCTPromiseRejectBlock)reject)
-{
-  dispatch_async(dispatch_get_main_queue(), ^{
-    double refreshRate = [[RefreshRateVitals shared] getRefreshRate];
-    if (refreshRate > 0) {
-      resolve(@(refreshRate));
-    } else {
-      resolve([NSNull null]);
-    }
-  });
-}
-
-/// Get frame metrics (refresh rate, slow frame events, frozen frames, frozen duration)
+/// Get frame metrics (slow frame events, frozen frames, frozen duration)
 /// Note: slowFrames contains the count of slow frame EVENTS (not individual frames)
 /// @param resolve Promise resolve callback
 /// @param reject Promise reject callback
@@ -153,7 +214,6 @@ RCT_EXPORT_METHOD(getFrameMetrics:(RCTPromiseResolveBlock)resolve
     NSDictionary *frozenMetrics = [vitals getAndResetFrozenMetrics];
 
     NSDictionary *metrics = @{
-      @"refreshRate": @([vitals getRefreshRate]),
       @"slowFrames": @([vitals getAndResetSlowFrames]),
       @"frozenFrames": frozenMetrics[@"count"],
       @"frozenDurationMs": frozenMetrics[@"durationMs"]

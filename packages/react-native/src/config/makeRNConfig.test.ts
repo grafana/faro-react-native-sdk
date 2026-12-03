@@ -1,4 +1,7 @@
+import { NativeModules } from 'react-native';
+
 import { BaseInstrumentation, VERSION } from '@grafana/faro-core';
+import type { Meta } from '@grafana/faro-core';
 
 import {
   minimalSessionDeviceAttributes,
@@ -11,7 +14,7 @@ import { OfflineTransport } from '../transports/offline';
 
 import { getRNInstrumentations } from './getRNInstrumentations';
 import { makeRNConfig } from './makeRNConfig';
-import type { ReactNativeConfig } from './types';
+import type { ReactNativeConfig, ReactNativeFullConfig } from './types';
 
 class ExtraInstrumentation extends BaseInstrumentation {
   readonly name = '@test/extra-instrumentation';
@@ -26,6 +29,10 @@ function disposeOfflineTransportsFromConfig(cfg: { transports?: unknown[] }): vo
       t.dispose();
     }
   }
+}
+
+function metaValue(metas: ReactNativeFullConfig['metas']): Meta {
+  return (metas ?? []).reduce<Meta>((acc, item) => Object.assign(acc, typeof item === 'function' ? item() : item), {});
 }
 
 describe('makeRNConfig', () => {
@@ -85,6 +92,74 @@ describe('makeRNConfig', () => {
     expect(cfg.transports?.[2]).toBe(marker);
   });
 
+  it('moves a user-supplied OfflineTransport before the network transports', () => {
+    const marker = { transport: 'extra' } as unknown as NonNullable<ReactNativeConfig['transports']>[number];
+    const offline = new OfflineTransport();
+    try {
+      const cfg = makeRNConfig({ ...base, transports: [marker, offline] });
+      expect(cfg.transports?.[0]).toBe(offline);
+      expect(cfg.transports?.[1]).toBeInstanceOf(FetchTransport);
+      expect(cfg.transports?.[2]).toBe(marker);
+    } finally {
+      offline.dispose();
+    }
+  });
+
+  describe('with an offline transport', () => {
+    it('uses a supplied OfflineTransport instead of creating one for the flag, with a warning', () => {
+      const supplied = new OfflineTransport();
+      const dispose = jest.spyOn(supplied, 'dispose');
+      const warn = jest.fn();
+      const cfg = makeRNConfig({
+        ...base,
+        unpatchedConsole: { ...console, warn },
+        enableTransports: { offline: true },
+        transports: [supplied],
+      });
+      try {
+        expect((cfg.transports ?? []).filter((t) => t instanceof OfflineTransport)).toEqual([supplied]);
+        expect(cfg.transports?.[0]).toBe(supplied);
+        expect(dispose).not.toHaveBeenCalled();
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('enableTransports.offline is ignored'));
+      } finally {
+        supplied.dispose();
+      }
+    });
+
+    it('keeps the first of several supplied OfflineTransports and does not dispose one supplied twice', () => {
+      const first = new OfflineTransport();
+      const second = new OfflineTransport();
+      const disposeFirst = jest.spyOn(first, 'dispose');
+      const disposeSecond = jest.spyOn(second, 'dispose');
+      const cfg = makeRNConfig({
+        ...base,
+        unpatchedConsole: { ...console, warn: jest.fn() },
+        transports: [first, second, first],
+      });
+      try {
+        expect(cfg.transports?.[0]).toBe(first);
+        expect((cfg.transports ?? []).filter((t) => t instanceof OfflineTransport)).toEqual([first]);
+        expect(disposeFirst).not.toHaveBeenCalled();
+        expect(disposeSecond).toHaveBeenCalledTimes(1);
+      } finally {
+        first.dispose();
+      }
+    });
+
+    it('keeps every FetchTransport, as without an offline transport', () => {
+      const sameUrl = new FetchTransport({ url: base.url });
+      const cfg = makeRNConfig({ ...base, enableTransports: { offline: true }, transports: [sameUrl] });
+      try {
+        expect(cfg.transports).toHaveLength(3);
+        expect(cfg.transports?.[0]).toBeInstanceOf(OfflineTransport);
+        expect(cfg.transports?.[1]).toBeInstanceOf(FetchTransport);
+        expect(cfg.transports?.[2]).toBe(sameUrl);
+      } finally {
+        disposeOfflineTransportsFromConfig(cfg);
+      }
+    });
+  });
+
   it('appends extra instrumentations after getRNInstrumentations', () => {
     const extra = new ExtraInstrumentation();
     const cfg = makeRNConfig({
@@ -93,6 +168,46 @@ describe('makeRNConfig', () => {
     });
     const names = cfg.instrumentations?.map((i) => i.name) ?? [];
     expect(names.at(-1)).toBe(extra.name);
+  });
+
+  describe('dynamicDeviceState', () => {
+    const originalNativeModule = NativeModules.FaroReactNativeModule;
+    const nativeState = { batteryLevel: 85, thermalState: 'fair', connectionType: 'wifi' };
+
+    afterEach(() => {
+      NativeModules.FaroReactNativeModule = originalNativeModule;
+    });
+
+    it('collects every group by default', () => {
+      NativeModules.FaroReactNativeModule = { getDynamicDeviceState: jest.fn(() => nativeState) };
+
+      const meta = metaValue(makeRNConfig(base).metas) as Meta & { network?: unknown };
+
+      expect(meta.device).toEqual({ battery_level: 85, thermal_state: 'fair' });
+      expect(meta.network).toEqual({ connection_type: 'wifi' });
+    });
+
+    it('omits the fields of a group that is off', () => {
+      NativeModules.FaroReactNativeModule = { getDynamicDeviceState: jest.fn(() => nativeState) };
+
+      const meta = metaValue(
+        makeRNConfig({ ...base, dynamicDeviceState: { battery: false, network: false } }).metas
+      ) as Meta & { network?: unknown };
+
+      expect(meta.device).toEqual({ thermal_state: 'fair' });
+      expect(meta.network).toBeUndefined();
+    });
+
+    it('does not read the native module when every group is off', () => {
+      const read = jest.fn(() => nativeState);
+      NativeModules.FaroReactNativeModule = { getDynamicDeviceState: read };
+
+      metaValue(
+        makeRNConfig({ ...base, dynamicDeviceState: { battery: false, thermal: false, network: false } }).metas
+      );
+
+      expect(read).not.toHaveBeenCalled();
+    });
   });
 
   describe('batching', () => {
@@ -178,14 +293,14 @@ describe('makeRNConfig', () => {
       (cfg as { preloadedSessionDeviceAttributes?: { device_id: string } }).preloadedSessionDeviceAttributes?.device_id
     ).toBe('test-preloaded-id');
     expect(cfg.metas).toContainEqual({
-      device: {
-        is_physical: true,
-        model_identifier: 'iPhone16,1',
-      },
       os: {
         name: 'iOS',
         version: '17.0',
       },
+    });
+    expect(metaValue(cfg.metas).device).toEqual({
+      is_physical: true,
+      model_identifier: 'iPhone16,1',
     });
   });
 

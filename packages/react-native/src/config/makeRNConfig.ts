@@ -6,6 +6,7 @@ import type { PreloadedMobileMeta } from '../instrumentations/session/sessionAtt
 import { defaultSessionTrackingConfig } from '../instrumentations/session/sessionManager/sessionConstants';
 import { InternalLoggerLevel, LogLevel } from '../internalLogger';
 import { getMetroInjectedBundleId } from '../metas/appBuildIdentity';
+import { getDynamicDeviceStateMeta, resolveDynamicDeviceStateGroups } from '../metas/dynamicDeviceState';
 import { getPageMeta } from '../metas/page';
 import { getScreenMeta } from '../metas/screen';
 import { getSdkMeta } from '../metas/sdk';
@@ -50,6 +51,10 @@ function resolveAppBundleId(
 /**
  * Builds transports. FetchTransport is always added when url is provided.
  * User can enable offline and console via enableTransports.
+ *
+ * At most one OfflineTransport is kept. The first one in `config.transports`
+ * wins over `enableTransports.offline`, so its options apply; extra ones are
+ * disposed.
  */
 function buildTransports(config: ReactNativeConfig): Config['transports'] {
   const { enableTransports = { offline: false, console: false } } = config;
@@ -58,14 +63,27 @@ function buildTransports(config: ReactNativeConfig): Config['transports'] {
     throw new Error('url is required. Provide the Faro collector URL.');
   }
 
+  const extraTransports = config.transports ?? [];
+  const [suppliedOffline, ...extraOffline] = Array.from(
+    new Set(extraTransports.filter((transport): transport is OfflineTransport => transport instanceof OfflineTransport))
+  );
+  const warn = (message: string) => (config.unpatchedConsole ?? defaultUnpatchedConsole).warn(`Faro: ${message}`);
+
+  if (suppliedOffline && enableTransports.offline) {
+    warn('enableTransports.offline is ignored: using the OfflineTransport from transports');
+  }
+  if (extraOffline.length > 0) {
+    warn('Only one OfflineTransport is used; the others in transports were disposed');
+    extraOffline.forEach((transport) => transport.dispose());
+  }
+
   const builtTransports: Config['transports'] = [];
 
-  if (enableTransports.offline) {
-    builtTransports.push(
-      new OfflineTransport({
-        maxCacheDurationMs: DEFAULT_OFFLINE_CACHE_MS,
-      })
-    );
+  const offline =
+    suppliedOffline ??
+    (enableTransports.offline ? new OfflineTransport({ maxCacheDurationMs: DEFAULT_OFFLINE_CACHE_MS }) : undefined);
+  if (offline) {
+    builtTransports.push(offline);
   }
 
   builtTransports.push(
@@ -79,8 +97,13 @@ function buildTransports(config: ReactNativeConfig): Config['transports'] {
     builtTransports.push(new ConsoleTransport({ level: LogLevel.DEBUG }));
   }
 
-  const extraTransports = config.transports ?? [];
-  return [...builtTransports, ...extraTransports];
+  const transports = [
+    ...builtTransports,
+    ...extraTransports.filter((transport) => !(transport instanceof OfflineTransport)),
+  ];
+  // Before core initialization, so sends made while instrumentations initialize can be stored.
+  offline?.connectTransportList(transports);
+  return transports;
 }
 
 /**
@@ -115,9 +138,15 @@ export function makeRNConfig(
   preloadedMobileMeta?: PreloadedMobileMeta,
   appSymbolsBundleId?: string
 ): ReactNativeFullConfig {
-  const { app: preloadedAppMeta, ...structuredMobileMeta } = preloadedMobileMeta?.meta ?? {};
+  const { app: preloadedAppMeta, device: staticDeviceMeta, ...structuredMobileMeta } = preloadedMobileMeta?.meta ?? {};
   const mobileMetas = Object.keys(structuredMobileMeta).length > 0 ? [structuredMobileMeta] : [];
-  const defaultMetas = [getSdkMeta(), getPageMeta(), getScreenMeta(), ...mobileMetas];
+  const defaultMetas = [
+    getSdkMeta(),
+    getPageMeta(),
+    getScreenMeta(),
+    ...mobileMetas,
+    getDynamicDeviceStateMeta(staticDeviceMeta, resolveDynamicDeviceStateGroups(config.dynamicDeviceState)),
+  ];
   const customMetas = config.metas ?? [];
   const transports = buildTransports(config);
   const instrumentations = buildInstrumentations(config);

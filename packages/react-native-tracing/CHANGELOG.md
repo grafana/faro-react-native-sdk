@@ -1,17 +1,60 @@
 # Changelog
 
-## Unreleased
-
-### Breaking Changes
-
-- Fetch spans use stable HTTP conventions only. Update queries from `HTTP GET` / `HTTP POST`
-  to `GET` / `POST`, and replace `http.method`, `http.url`, and `http.status_code` with
-  `http.request.method`, `url.full`, and `http.response.status_code`. Faro fetch event
-  fields stay unchanged; there is no legacy span mode.
+## [4.0.1](https://github.com/grafana/faro-react-native-sdk/compare/faro-react-native-tracing-v4.0.0...faro-react-native-tracing-v4.0.1) (2026-12-02)
 
 ### Bug Fixes
 
-- Correct HTTP request timing and capture the active user action before request monitoring halts it.
+- **deps:** update patch updates ([#271](https://github.com/grafana/faro-react-native-sdk/issues/271)) ([091ddba](https://github.com/grafana/faro-react-native-sdk/commit/091ddba525a5b3bcd00312fa9dc2353e8568916b))
+
+### Dependencies
+
+- The following workspace dependencies were updated
+  - dependencies
+    - @grafana/faro-react-native bumped to 2.0.1
+
+## [4.0.0](https://github.com/grafana/faro-react-native-sdk/compare/faro-react-native-tracing-v3.0.0...faro-react-native-tracing-v4.0.0) (2026-11-24)
+
+### ⚠ BREAKING CHANGES
+
+- **react-native-tracing:** Tracing 4 requires @grafana/faro-react-native 2.x. Apps on supported core 1.x versions should stay on tracing 3.x.
+
+### Bug Fixes
+
+- **react-native-tracing:** pair tracing with core 2 ([#289](https://github.com/grafana/faro-react-native-sdk/issues/289)) ([8ce4a18](https://github.com/grafana/faro-react-native-sdk/commit/8ce4a1859505d78720c54d4cd2929f2c5306c0af))
+
+### Dependencies
+
+- The following workspace dependencies were updated
+  - dependencies
+    - @grafana/faro-react-native bumped to 2.0.0
+
+## [3.0.0](https://github.com/grafana/faro-react-native-sdk/compare/faro-react-native-tracing-v2.0.4...faro-react-native-tracing-v3.0.0) (2026-11-23)
+
+### ⚠ BREAKING CHANGES
+
+- **tracing:** XHR spans (enableXhrInstrumentation: true) use stable OpenTelemetry HTTP attributes only. In span queries, replace http.method, http.url, http.status_code and http.host with http.request.method, url.full, http.response.status_code and server.address/server.port; derive the scheme from url.full. Non-standard methods are named _OTHER. faro.tracing.xml-http-request events keep http.method, http.url, http.status_code, http.host and http.scheme; http.user_agent, http.status_text and response length attributes are no longer emitted.
+
+### Features
+
+- **tracing:** migrate XHR spans to stable HTTP attributes with OpenTelemetry 0.223 ([#258](https://github.com/grafana/faro-react-native-sdk/issues/258)) ([0cc29e9](https://github.com/grafana/faro-react-native-sdk/commit/0cc29e9de72a9f854200313fd679d6116338ff02))
+
+### Bug Fixes
+
+- **react-native-tracing:** stop OpenTelemetry from creating resource PerformanceObservers ([#266](https://github.com/grafana/faro-react-native-sdk/issues/266)) ([c4de3de](https://github.com/grafana/faro-react-native-sdk/commit/c4de3dece46c63e1a2a07323b38cd1053154c9f8))
+
+### Dependencies
+
+- The following workspace dependencies were updated
+  - dependencies
+    - @grafana/faro-react-native bumped to 1.6.0
+
+## [2.0.4](https://github.com/grafana/faro-react-native-sdk/compare/faro-react-native-tracing-v2.0.3...faro-react-native-tracing-v2.0.4) (2026-10-28)
+
+### Dependencies
+
+- The following workspace dependencies were updated
+  - dependencies
+    - @grafana/faro-react-native bumped to 1.5.0
 
 ## [2.0.3](https://github.com/grafana/faro-react-native-sdk/compare/faro-react-native-tracing-v2.0.2...faro-react-native-tracing-v2.0.3) (2026-10-21)
 
@@ -26,7 +69,6 @@
 ### Bug Fixes
 
 - **react-native:** honor the batching config ([#227](https://github.com/grafana/faro-react-native-sdk/issues/227)) ([1f938e2](https://github.com/grafana/faro-react-native-sdk/commit/1f938e291fd5ab379d3c07d51947b7a50f48ef10))
-- **react-native:** report correct device and SDK metadata ([397f456](https://github.com/grafana/faro-react-native-sdk/commit/397f456b2ba2a12dc6f4491f4812b36ca686e9a7))
 - **react-native:** report correct device and SDK metadata ([3d06f8a](https://github.com/grafana/faro-react-native-sdk/commit/3d06f8ab0ddf3a171849e965bc5d312d2b7ff426)), closes [#209](https://github.com/grafana/faro-react-native-sdk/issues/209)
 
 ### Dependencies
@@ -48,6 +90,9 @@
 ### ⚠ BREAKING CHANGES
 
 - **tracing:** Fetch spans use stable OpenTelemetry HTTP names and attributes only. Update legacy span queries; no legacy fetch mode is available.
+  Update queries from `HTTP GET` / `HTTP POST` to `GET` / `POST`, and replace `http.method`, `http.url`, and
+  `http.status_code` with `http.request.method`, `url.full`, and `http.response.status_code`. Faro fetch event
+  fields stay unchanged.
 
 ### Features
 
@@ -55,6 +100,7 @@
 
 ### Bug Fixes
 
+- **tracing:** correct HTTP request timing and capture the active user action before request monitoring halts it ([#196](https://github.com/grafana/faro-react-native-sdk/issues/196))
 - **tracing:** clean up instrumentation on removal ([5ecfa70](https://github.com/grafana/faro-react-native-sdk/commit/5ecfa701c4e3bbd3dd55573d1cf7d592334d7186))
 - **tracing:** clean up instrumentation on removal ([f9357d4](https://github.com/grafana/faro-react-native-sdk/commit/f9357d43fd6f36decb7a1191aa10a13e670f062a))
 - **tracing:** preserve reusable OpenTelemetry components ([4122984](https://github.com/grafana/faro-react-native-sdk/commit/4122984b2ed41957fdaf8fcb55d6409a19af263e))

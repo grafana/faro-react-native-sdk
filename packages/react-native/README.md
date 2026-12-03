@@ -37,6 +37,15 @@ end
 
 If your React Native version targets iOS below 15.0, also set your app target's iOS Deployment Target to 15.0 in Xcode.
 
+### PerformanceObserver changes
+
+When the SDK loads, it patches the global `PerformanceObserver` to avoid native React Native crashes. The patch applies to every library in the app, not only Faro:
+
+- **iOS:** `PerformanceObserver` is a no-op. Observer callbacks never run.
+- **Android on React Native 0.83.0-0.83.4, 0.84.x and 0.85.0-0.85.2:** `'resource'` entries are never observed, because these versions can crash with heap corruption in `NativePerformance::takeRecords` while observing them. Other entry types (`mark`, `measure`, `event`, `longtask`) work as usual. React Native 0.83.5, 0.85.3 and 0.86+ fix the crash and keep the original `PerformanceObserver`.
+
+The patch applies when the app first loads `@grafana/faro-react-native`. With Metro's inline requires (the default in release builds), that is the first use of a Faro export, usually `initializeFaro`. Initialize Faro at app startup, before other code creates resource observers.
+
 ## Quick Start
 
 ```tsx
@@ -56,7 +65,7 @@ initializeFaro({
   apiKey: 'your-api-key',
   enableTransports: {
     fetch: true, // default
-    offline: false, // optional, caches when offline
+    offline: false, // optional, caches telemetry while offline and sends it when back online
     console: false, // optional, logs to Metro for debugging
   },
   transports: [], // optional, extra transports
@@ -201,7 +210,7 @@ This package’s **`android/build.gradle`** registers **`faroUploadComposedSourc
 
 **Disabled by default** (opt-in via config):
 
-- **Frame Monitoring Instrumentation** - Monitors refresh rate / frame drops — `refreshRateVitals` (default: false)
+- **Frame Monitoring Instrumentation** - Monitors slow and frozen frames — `refreshRateVitals` (default: false)
 - **ANR Instrumentation** - Detects Application Not Responding (Android only) — `anrTracking` (default: false)
 - **Crash Reporting Instrumentation** - Captures native crashes — `enableCrashReporting` (default: false)
 - **Tracing Instrumentation** - OpenTelemetry distributed tracing (requires `@grafana/faro-react-native-tracing`) — `enableTracing` (default: false)
@@ -1013,10 +1022,15 @@ Every telemetry event automatically includes default session attributes with dev
 | `device_model_name`    | Human-readable model | `iPhone 15 Pro`  | `SM-A155F`\*          |
 | `device_brand`         | Device brand         | `Apple`          | `samsung`             |
 | `device_is_physical`   | Physical or emulator | `true`           | `true`                |
-| `device_id`            | Unique device ID     | `uuid`           | `uuid`                |
+| `device_id`            | Installation ID      | `uuid`           | `uuid`                |
 
 \*Android does not provide a mapping from model codes to marketing names, so `device_model_name` equals `device_model`.
 On iOS, `device_model_name` is omitted when `react-native-device-info` does not know the model identifier yet.
+
+`device_id` is deprecated. Use `meta.app.installationId`, which holds the same value. The SDK still sends `device_id`.
+It is not a device ID. It holds the installation ID, which the SDK keeps in AsyncStorage. A reinstall usually creates
+a new ID. On Android, Auto Backup can restore the old ID when the app is reinstalled. A backup restore to a new device
+can also keep the old ID.
 
 The SDK version is not a session attribute. It is in `meta.sdk.version` (for example `1.4.1`). The `@grafana/faro-core`
 version is in `meta.sdk.integrations`.
@@ -1124,21 +1138,11 @@ For a complete example of app state tracking in action, see the [demo](../../dem
 
 ### Performance Instrumentation Configuration
 
-The Performance Instrumentation provides comprehensive performance monitoring for React Native applications, including **CPU usage**, **memory usage**, and **app startup time tracking**.
+The Performance Instrumentation reports **app CPU**, **app memory**, and **app startup time**.
 
-#### System Resource Monitoring (CPU & Memory)
+#### App CPU and Memory
 
-The SDK automatically monitors system resources using **native OS-level APIs** for accurate metrics:
-
-**iOS Implementation:**
-
-- **CPU**: Uses `host_statistics()` with differential calculation for precise CPU percentage
-- **Memory**: Uses `task_info()` to measure RSS (Resident Set Size) in kilobytes
-
-**Android Implementation:**
-
-- **CPU**: Parses `/proc/[pid]/stat` with differential calculation
-- **Memory**: Parses `/proc/[pid]/status` for VmRSS in kilobytes
+`cpuUsageVitals` and `memoryUsageVitals` (both default `true`) report how much CPU and memory your app uses while it is on screen. They send two events, `app.cpu_usage` and `app.memory`. The older `app_cpu_usage` and `app_memory` measurements are no longer sent, so dashboards built on them show no new data.
 
 **Configuration:**
 
@@ -1151,57 +1155,86 @@ initializeFaro({
     name: 'my-app',
     version: '1.0.0',
   },
-  // Enable performance monitoring (defaults)
-  cpuUsageVitals: true,
-  memoryUsageVitals: true,
-  // Collection interval in milliseconds (default: 30000 - 30 seconds)
-  fetchVitalsInterval: 30000,
+  cpuUsageVitals: true, // default
+  memoryUsageVitals: true, // default
+  fetchVitalsInterval: 30000, // sampling window in ms (default: 30000)
 });
 ```
 
-**Metrics Collected:**
+**What the values mean:**
 
-1. **CPU Usage** (`app_cpu_usage` measurement):
-   - `cpu_usage` - CPU usage percentage (0-100+)
-   - Collected periodically based on `fetchVitalsInterval`
-   - First reading establishes baseline (returns 0)
-   - Subsequent readings show actual CPU percentage
+- **CPU** is the percentage of the device's available CPU time your app used during the window, from 0 to 100. It covers all of the app's threads and is divided by the number of CPU cores, so one fully busy thread on an 8-core phone reads 12.5. An idle app reports 0.
+- **Memory** is the physical memory your app uses at that moment, in MB (1 MB = 1,048,576 bytes). Android reports resident memory (RSS) and iOS reports the memory footprint that Xcode shows. The two are measured differently, so compare memory within one platform.
 
-2. **Memory Usage** (`app_memory` measurement):
-   - `mem_usage` - Memory usage in kilobytes (RSS)
-   - Collected periodically based on `fetchVitalsInterval`
-   - Measures physical memory currently used by the app
+<details>
+<summary>Platform sources</summary>
+
+| Platform | CPU time                                 | Clock                                     | CPU count                          | Memory                                          |
+| -------- | ---------------------------------------- | ----------------------------------------- | ---------------------------------- | ----------------------------------------------- |
+| Android  | `utime` + `stime` from `/proc/self/stat` | `SystemClock.elapsedRealtimeNanos()`      | `Runtime.availableProcessors()`    | `VmRSS` from `/proc/self/status`                |
+| iOS      | `getrusage(RUSAGE_SELF)` user + system   | `clock_gettime_nsec_np(CLOCK_UPTIME_RAW)` | `ProcessInfo.activeProcessorCount` | `phys_footprint` from `task_info(TASK_VM_INFO)` |
+
+CPU is `100 × CPU time used ÷ (window length × CPU count)`. Values outside 0–100 are dropped, not clamped.
+
+</details>
+
+**When samples are sent:**
+
+- Only while the app is visible. Nothing is sampled in the background.
+- Every `fetchVitalsInterval` the SDK sends one `app.cpu_usage` for the past window and one `app.memory`.
+- One extra `app.memory` is sent 2 seconds after the app starts or comes back to the foreground, so short visits still get a memory sample.
+- A window is dropped when the app goes to the background or when a reading fails. When a window ran much longer than expected (for example because a timer stalled), only its CPU sample is dropped; memory is still sent. Visits shorter than one interval have no CPU sample.
+
+Readings are taken on a background thread and never block the UI or JavaScript thread.
+
+**Events:**
+
+| Event           | Attributes                                                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `app.cpu_usage` | `value` (percent, at most 2 decimals), `unit: "percent"`, `cpu.logical_count`, `window_ms`, `cpu.basis: "process_utilization"` |
+| `app.memory`    | `value` (MB, at most 1 decimal), `unit: "MB"`, `memory.basis: "rss"` (Android) or `"phys_footprint"` (iOS)                     |
+
+All attribute values are strings, for example:
+
+```json
+[
+  {
+    "name": "app.cpu_usage",
+    "attributes": {
+      "value": "7.81",
+      "unit": "percent",
+      "cpu.logical_count": "8",
+      "window_ms": "30004",
+      "cpu.basis": "process_utilization"
+    }
+  },
+  {
+    "name": "app.memory",
+    "attributes": { "value": "212.4", "unit": "MB", "memory.basis": "phys_footprint" }
+  }
+]
+```
 
 **Example Grafana Queries (Loki):**
 
 ```logql
-# Average CPU usage over time
-{app_name="my-app", kind="measurement"}
-| json
-| type="app_cpu_usage"
-| unwrap cpu_usage
-| rate(1m)
+# Average app CPU
+avg(avg_over_time({service_name="my-app", kind="event"}
+| logfmt
+| event_name="app.cpu_usage"
+| unwrap event_data_value [5m]))
 
-# Memory usage spikes
-{app_name="my-app", kind="measurement"}
-| json
-| type="app_memory"
-| unwrap mem_usage
-| topk(10)
-
-# CPU usage during specific screen
-{app_name="my-app", kind="measurement"}
-| json
-| type="app_cpu_usage"
-| view_name="HomeScreen"
-| unwrap cpu_usage
-| avg
+# Highest app memory
+max(max_over_time({service_name="my-app", kind="event"}
+| logfmt
+| event_name="app.memory"
+| unwrap event_data_value [5m]))
 ```
 
 **Platform Requirements:**
 
 - **iOS**: Requires iOS 13.4+
-- **Android**: Requires API 21+ (Lollipop) for CPU monitoring, any version for memory
+- **Android**: Any version supported by React Native
 
 **No Manual Setup Required!**
 
@@ -1232,7 +1265,7 @@ The SDK automatically tracks app startup time from process start to Faro initial
 | avg
 ```
 
-#### Frame Monitoring (Refresh Rate, Slow & Frozen Frames)
+#### Frame Monitoring (Slow & Frozen Frames)
 
 Enable with `refreshRateVitals: true`. Uses native frame callbacks
 (`CADisplayLink` on iOS, `Choreographer` on Android).
@@ -1244,14 +1277,15 @@ Enable with `refreshRateVitals: true`. Uses native frame callbacks
 - **Poll interval**: 30s (`refreshRatePollingInterval`)
 
 Slow and frozen frames are **polled** on both platforms (no duplicate
-Android event stream). Refresh rate may also emit on Android between polls
-when `refreshRateVitals` is enabled.
+Android event stream). Refresh-rate values are not collected or sent.
+`refreshRateVitals` retains its name and still enables slow/frozen frame monitoring.
+`refreshRatePollingInterval` still sets the frame-count polling cadence.
+`normalizedRefreshRate` still controls iOS slow-frame classification on ProMotion.
 
 **Metrics:**
 
 | Type               | Values                             | Notes                                                 |
 | ------------------ | ---------------------------------- | ----------------------------------------------------- |
-| `app_refresh_rate` | `refresh_rate`                     | Current FPS                                           |
 | `app_frames_rate`  | `slow_frames`                      | Count of slow frame **events**, not individual frames |
 | `app_frozen_frame` | `frozen_frames`, `frozen_duration` | Frames above threshold; duration in ms                |
 
@@ -1359,7 +1393,7 @@ The Faro React Native SDK automatically collects comprehensive device informatio
 
 The SDK collects the following device information synchronously:
 
-- **Device Info**: Brand, model, device ID, type (mobile/tablet)
+- **Device Info**: Brand, model, installation ID, CPU architecture, screen size and density, total memory
 - **System Info**: OS name, OS version, app version
 - **Locale/Language**: Device locales, timezone, primary language
 
@@ -1382,21 +1416,93 @@ All device information is sent as session attributes (not browser meta):
 - `device_model_name` - Human-readable name (e.g., "iPhone 15 Pro"); omitted for iOS models unknown to `react-native-device-info`
 - `device_brand` - Device brand (e.g., "Apple", "samsung")
 - `device_is_physical` - Physical device or emulator ("true" or "false")
-- `device_id` - Unique device identifier (UUID)
+- `device_id` - Deprecated: use `meta.app.installationId`, which holds the same value. Installation ID (UUID). It identifies the app installation, not the device. A reinstall usually creates a new ID, but a backup restore can keep the old one
 
 **Additional Monitoring Attributes (React Native specific):**
 
-- `device_type` - Device type ("mobile" or "tablet")
 - `device_memory_total` - Total device memory in bytes
 - `device_memory_used` - Memory used by the app process in bytes, not by the whole device
 - `device_battery_level` - Battery percentage (e.g., "85") - if available
 - `device_is_charging` - Whether the device is connected to power ("true" or "false"), also when the battery is full or charging is paused - if available
 - `device_low_power_mode` - iOS Low Power Mode or Android Battery Saver on ("true" or "false") - if available
-- `device_carrier` - Mobile carrier name (e.g., "Verizon") - if available. iOS 16.4 and later do not expose the carrier, so it is always omitted there
+- `device_carrier` - Mobile carrier name (e.g., "Verizon") - if available. Android only: the SDK never collects a carrier on iOS
 
-Battery, charging, and low power mode are captured once when Faro initializes.
+These four legacy attributes are a snapshot from when Faro initializes, so they go stale. Read the current values from
+`meta.device` and `meta.network`, described in [Dynamic device and network metadata](#dynamic-device-and-network-metadata).
 
 These attributes are automatically collected during Faro initialization and included with all telemetry events.
+
+### Dynamic device and network metadata
+
+Values that change while the app runs are in typed `meta`, not in session attributes. Each signal carries the values
+that were current when it was captured, so two signals sent seconds apart can differ.
+
+| Field                             | Value                                                    |
+| --------------------------------- | -------------------------------------------------------- |
+| `meta.device.battery_level`       | Integer percent, 0–100                                   |
+| `meta.device.is_charging`         | Connected to AC, USB or wireless power, charging or full |
+| `meta.device.low_power_mode`      | iOS Low Power Mode or Android Battery Saver              |
+| `meta.device.thermal_state`       | `nominal`, `fair`, `serious` or `critical`               |
+| `meta.network.connection_type`    | `wifi`, `cell`, `wired`, `unavailable` or `unknown`      |
+| `meta.network.connection_subtype` | Cellular technology, for example `lte` or `nr`           |
+| `meta.network.carrier_name`       | Carrier name. Android only.                              |
+
+Android API 29 and later map the system thermal status `NONE`, `LIGHT`, `MODERATE`, and `SEVERE` and above to
+`nominal`, `fair`, `serious`, and `critical`. Older Android versions omit `thermal_state`. A field is omitted when the
+platform cannot read it.
+
+Native listeners keep these values current, and the SDK reads them from a native cache without waiting, at most every
+250 milliseconds. A change shows in a signal captured after that. Two Android fields have no listener that works
+without a runtime permission, so a background thread polls the system for them: `connection_subtype` and
+`carrier_name`. The poll runs at start, on each network change, and at most every 5 seconds after a read. Android reads the connection with
+`ACCESS_NETWORK_STATE`, which the SDK adds to the manifest. On Android 13 (API 33) and later,
+`connection_subtype` comes from `TelephonyManager` and needs `READ_BASIC_PHONE_STATE`. The SDK adds this normal,
+install-time permission to the manifest, so the user sees no prompt. An app that removes it loses
+`connection_subtype`. Older Android versions read the subtype from the deprecated `NetworkInfo`, which needs no
+permission.
+
+#### Turn off a group
+
+Every group is on by default. Set a group to `false` in `dynamicDeviceState` to stop collecting it:
+
+```ts
+initializeFaro({
+  // ...
+  dynamicDeviceState: { battery: false, thermal: true, network: false },
+});
+```
+
+| Group     | Fields it controls                                                              | Legacy attributes it controls                                         |
+| --------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `battery` | `device.battery_level`, `device.is_charging`, `device.low_power_mode`           | `device_battery_level`, `device_is_charging`, `device_low_power_mode` |
+| `thermal` | `device.thermal_state`                                                          | none                                                                  |
+| `network` | `network.connection_type`, `network.connection_subtype`, `network.carrier_name` | `device_carrier`                                                      |
+
+Faro does not collect a group that is off. It registers none of its own native listeners for the group, does not request
+its values, and omits its fields from every signal and from the session attributes. With every group off, the SDK makes
+no native call for these values. `react-native-device-info`, which the SDK uses for the static device fields, still
+turns on battery monitoring on its own. Set `dynamicDeviceState` before you call `initializeFaro`: the SDK reads it once.
+
+A crash sent on the next launch does not carry these values or the legacy `device_battery_level`, `device_is_charging`,
+`device_low_power_mode` and `device_carrier` attributes. They would describe the relaunch, not the crashed process.
+
+### Typed Device and OS Meta
+
+The SDK also sends device and OS information in typed `meta.device` and `meta.os`. These fields are read once when
+Faro initializes:
+
+- `meta.device`: `manufacturer`, `model_identifier`, `model_name`, `brand`, and `is_physical`
+- `meta.device.arch` - CPU architecture as the platform reports it: the preferred ABI from `Build.SUPPORTED_ABIS` on Android (e.g., "arm64-v8a"), the architecture the app is built for on iOS (e.g., "arm64", or "x86_64" on an Intel simulator). iOS has no runtime call that returns an architecture string, so the compiler sets this value
+- `meta.device.screen_width`, `meta.device.screen_height` - Screen width and height in physical pixels, as the OS reports them. They are not swapped.
+  - iOS: `UIScreen.nativeBounds`, which is always in portrait orientation
+  - Android: the real display size in the orientation when the SDK starts, so an app that starts in landscape reports a width larger than the height
+- `meta.device.screen_density` - Physical pixels per point on iOS (`UIScreen.nativeScale`) or per density-independent pixel on Android (e.g., `3`)
+- `meta.device.memory_total` - Total device memory in whole MB (1 MB is 1,048,576 bytes)
+- `meta.os`: `name`, `version`, `build_id`, `detail`
+- `meta.os.api_level` - Android API level (e.g., 35), Android only
+
+The Faro payload specification does not define `arch`, `screen_width`, `screen_height`, `screen_density`,
+`memory_total`, and `api_level` yet, so Grafana Cloud does not store them yet.
 
 ### Querying Device Information
 
@@ -1564,6 +1670,58 @@ console.debug('New event', {
   logs: [{ message: 'Hello', level: 'info', ... }]
 })
 ```
+
+#### OfflineTransport
+
+Stores telemetry that could not be sent, for example while the device is offline or the collector is unreachable, and sends it later. Turn it on in one of two ways:
+
+**With default options**, set the flag:
+
+```tsx
+initializeFaro({
+  url: 'https://faro-collector-prod-YOUR-REGION.grafana.net/collect/YOUR_TOKEN_HERE',
+  app: { name: 'my-app', version: '1.0.0' },
+  enableTransports: { offline: true },
+});
+```
+
+**With your own options**, add an `OfflineTransport` to `transports` and leave the flag off:
+
+```tsx
+import { initializeFaro, OfflineTransport } from '@grafana/faro-react-native';
+
+initializeFaro({
+  url: '...',
+  app: { name: 'my-app', version: '1.0.0' },
+  transports: [
+    new OfflineTransport({
+      maxCacheDurationMs: 24 * 60 * 60 * 1000, // default: 3 days
+      maxCacheSize: 500, // payloads; oldest are dropped first. Default: 1000
+      maxCacheBytes: 1024 * 1024, // total serialized size; oldest are dropped first. Default: 2 MB
+      storageKeyPrefix: 'faro_offline_cache', // AsyncStorage key prefix (default); don't use it for other keys
+    }),
+  ],
+});
+```
+
+If you do both, the one in `transports` is used and the flag is ignored (a warning is logged).
+
+In both cases the SDK still creates the `FetchTransport` for `url`, and cached telemetry is sent through it.
+
+**How it works:**
+
+- When the `FetchTransport` cannot deliver telemetry, it is stored in AsyncStorage instead of being dropped: the request failed or timed out, the collector answered 408, 429 or 5xx, or the transport was backing off or had too many requests in flight. `beforeSend` hooks have already run, and they don't run again when it is sent.
+- Stored telemetry is sent in storage order through the `FetchTransport` at app start, after a retry delay (5 s, growing to 5 min), after a live request is accepted, and when the app returns to the foreground. Concurrent live requests can fail and be stored in a different order than they were captured. While Faro is paused, nothing is sent; sending resumes within 5 s of `unpause()`.
+- Stored telemetry is dropped, oldest first, when it is older than `maxCacheDurationMs` or the cache exceeds `maxCacheSize` or `maxCacheBytes`. It is also dropped when the collector rejects it with another 4xx status, or keeps answering 5xx or 408 to it: five times, with the first more than an hour ago, so a collector outage does not drop it. A single item larger than 256 KB is not stored.
+- Delivery is at least once: a request that timed out after the collector accepted it, or stored telemetry sent just before the app stopped, can be sent again.
+
+**Connectivity:** no connectivity checks are needed. If `@react-native-community/netinfo` is installed, telemetry is stored and nothing is sent while it reports the device offline. When it reports the device online again, stored telemetry is sent right away, without waiting for a backoff caused by earlier failed requests; a `Retry-After` from the collector is still respected. `connectivityCheckIntervalMs` is deprecated and has no effect.
+
+**Other transports** in `transports`, such as `ConsoleTransport`, still receive every item as it is captured. `setOtherTransports()` replaces the transports that stored telemetry is sent through. With faro-core's `initializeFaro` instead of this package's, call `setOtherTransports()` with your `FetchTransport` before initializing; telemetry left from an earlier run is then sent after the first accepted live request or `forceReplay()`, not at app start.
+
+**Several transports of one kind:** the SDK uses one offline transport; others in `transports` are disposed with a warning. Telemetry is stored and sent once for each collector URL that did not accept it. Without a `FetchTransport` (or `setOtherTransports()` targets), nothing is stored.
+
+`OfflineTransport` also has `getCachedCount()`, `forceReplay()` and `clearCache()`.
 
 ### Instrumentations
 
