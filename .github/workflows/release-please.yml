@@ -290,7 +290,8 @@ jobs:
         id: payload
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_REF: ${{ needs.release-please.outputs.release_ref }}
+          # Recovery builds from the workflow commit, but the release tags stay on the recovered commit.
+          RELEASE_REF: ${{ inputs.recover_release_sha || needs.release-please.outputs.release_ref }}
         run: |
           set -euo pipefail
           tags=$(git tag --points-at "$RELEASE_REF" | grep -E '^faro-react-native(-tracing)?-v[0-9]' || true)
@@ -302,7 +303,7 @@ jobs:
           blocks=$(jq -nc '[{type: "section", text: {type: "mrkdwn", text: ":faro-1: *Faro React Native SDK released* :faro-1:"}}]')
           for tag in $tags; do
             url="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${tag}"
-            notes=$(gh release view "$tag" --json body -q .body | .github/scripts/release-notes-to-slack.sh "$url")
+            notes=$(gh release view "$tag" --json body -q .body | perl .github/scripts/release-notes-to-slack.pl "$url")
             blocks=$(jq -c --arg title "*<${url}|${tag}>*" --arg notes "$notes" \
               '. + [{type: "divider"}, {type: "section", text: {type: "mrkdwn", text: ($title + "\n" + $notes)}}]' <<<"$blocks")
           done
