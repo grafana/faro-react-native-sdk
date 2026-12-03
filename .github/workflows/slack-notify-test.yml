@@ -1,0 +1,56 @@
+# TEMPORARY: remove this file before merge.
+name: slack-notify-test
+on:
+  pull_request:
+    paths:
+      - .github/workflows/slack-notify-test.yml
+
+jobs:
+  test-notify-slack:
+    name: Announce release in Slack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # Vault login (OIDC) for the Slack bot token
+    env:
+      SLACK_CHANNEL_ID: C0775EZ8S3A # #frontend-o11y-mobile (test channel)
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # release tags
+
+      - name: Build Slack payload
+        id: payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REF: d3198c68075b6d1b8cda6a53ef52027e4b7ec6bc
+        run: |
+          set -euo pipefail
+          tags=$(git tag --points-at "$RELEASE_REF" | grep -E '^faro-react-native(-tracing)?-v[0-9]' || true)
+          if [ -z "$tags" ]; then
+            echo "::warning::No release tags point at ${RELEASE_REF}; skipping Slack post"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          blocks=$(jq -nc '[{type: "section", text: {type: "mrkdwn", text: ":faro-1: *Faro React Native SDK released* :faro-1: _[TEST from PR, ignore]_"}}]')
+          for tag in $tags; do
+            url="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${tag}"
+            notes=$(gh release view "$tag" --json body -q .body | .github/scripts/release-notes-to-slack.sh "$url")
+            blocks=$(jq -c --arg title "*<${url}|${tag}>*" --arg notes "$notes" \
+              '. + [{type: "section", text: {type: "mrkdwn", text: ($title + "\n" + $notes)}}]' <<<"$blocks")
+          done
+          payload=$(jq -nc --arg channel "$SLACK_CHANNEL_ID" --argjson blocks "$blocks" \
+            '{channel: $channel, text: "Faro React Native SDK released", blocks: $blocks}')
+          echo "payload=${payload}" >> "$GITHUB_OUTPUT"
+
+      - name: Send Slack message
+        if: steps.payload.outputs.skip != 'true'
+        uses: grafana/shared-workflows/actions/send-slack-message@551bc8d50017d3e95d5da3f8a4826e733a208dc0 # send-slack-message/v3.0.2
+        with:
+          method: chat.postMessage
+          payload-templated: false
+          payload: ${{ steps.payload.outputs.payload }}
