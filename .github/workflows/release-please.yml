@@ -305,16 +305,24 @@ jobs:
             url="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${tag}"
             notes=$(gh release view "$tag" --json body -q .body | perl .github/scripts/release-notes-to-slack.pl "$url")
             blocks=$(jq -c --arg title "*<${url}|${tag}>*" --arg notes "$notes" \
-              '. + [{type: "divider"}, {type: "section", text: {type: "mrkdwn", text: ($title + "\n" + $notes)}}]' <<<"$blocks")
+              '. + [{type: "divider"}, {type: "section", text: {type: "mrkdwn", text: ($title + "\n" + $notes), verbatim: true}}]' <<<"$blocks")
           done
           payload=$(jq -nc --arg channel "$SLACK_CHANNEL_ID" --argjson blocks "$blocks" \
             '{channel: $channel, text: "Faro React Native SDK released", blocks: $blocks}')
           echo "payload=${payload}" >> "$GITHUB_OUTPUT"
 
       - name: Send Slack message
+        id: slack
         if: steps.payload.outputs.skip != 'true'
         uses: grafana/shared-workflows/actions/send-slack-message@551bc8d50017d3e95d5da3f8a4826e733a208dc0 # send-slack-message/v3.0.2
         with:
           method: chat.postMessage
           payload-templated: false
           payload: ${{ steps.payload.outputs.payload }}
+
+      # The shared action logs Slack API errors (bot not in channel, bad blocks) without failing.
+      - name: Fail if Slack did not accept the message
+        if: steps.payload.outputs.skip != 'true' && steps.slack.outputs.ts == ''
+        run: |
+          echo "::error::Slack returned no message timestamp; the announcement was not posted"
+          exit 1
