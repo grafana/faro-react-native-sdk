@@ -21,7 +21,7 @@ import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
-@Config(manifest = Config.NONE, sdk = [23, 34])
+@Config(manifest = Config.NONE, sdk = [24, 34])
 @LooperMode(LooperMode.Mode.PAUSED)
 class FrameMonitorTest {
     @Before
