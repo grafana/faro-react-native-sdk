@@ -28,6 +28,9 @@ jobs:
             Artistic-2.0, PSF-2.0
           # Demo-only CocoaPods tooling (demo/Gemfile.lock). The Ruby license
           # lets users take the code under BSD-2-Clause instead.
+          # grafana/shared-workflows: AGPL-3.0, internal Grafana CI action,
+          # not shipped to users.
           allow-dependencies-licenses: >-
             pkg:gem/json,
-            pkg:gem/concurrent-ruby
+            pkg:gem/concurrent-ruby,
+            pkg:githubactions/grafana/shared-workflows/actions/create-github-app-token
