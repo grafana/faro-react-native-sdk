@@ -1,6 +1,5 @@
 {
   "compilerOptions": {
-    "baseUrl": ".",
     "composite": true,
     "declaration": true,
     "emitDecoratorMetadata": true,
@@ -14,9 +13,9 @@
     "jsx": "react-jsx",
     "lib": ["DOM", "ES6", "ES2022"],
     "target": "es6",
-    "moduleResolution": "Node",
+    "moduleResolution": "Bundler",
     "paths": {
-      "react-native": ["node_modules/react-native/types_generated/index.d.ts"]
+      "react-native": ["./node_modules/react-native/types_generated/index.d.ts"]
     },
     "noEmitOnError": true,
     "noFallthroughCasesInSwitch": true,
