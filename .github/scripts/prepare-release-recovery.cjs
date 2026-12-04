@@ -14,6 +14,7 @@ const recoveryFiles = new Set([
   '.github/scripts/prepare-release-recovery.cjs',
   '.github/scripts/prepare-release-recovery.test.cjs',
   '.github/scripts/publish-release.test.cjs',
+  '.github/scripts/release-notes-to-slack.pl',
   '.github/workflows/pull-request.yml',
   '.github/workflows/release-please.yml',
   'CONTRIBUTING.md',
