@@ -68,12 +68,6 @@
       "allowedVersions": "<25"
     },
     {
-      "description": "Keep js-yaml 5.x below 5.5.0 (pinned for markdownlint-cli in root resolutions). 5.5.0 depends on argparse 3, which is PSF-2.0 and rejected by dependency-review. Remove when that license is allowed.",
-      "matchPackageNames": ["js-yaml"],
-      "matchCurrentVersion": ">=5.0.0",
-      "allowedVersions": "<5.5.0"
-    },
-    {
       "description": "Hold TypeScript on 6.x. TypeScript 7 is the native compiler and drops the JavaScript compiler API that ts-jest (tracing tests) and typescript-eslint need. ts-jest supports typescript <7 and typescript-eslint <6.1. Lift this when both support TS 7 (typescript-eslint/typescript-eslint#10940).",
       "matchPackageNames": ["typescript"],
       "allowedVersions": "<7.0.0"
