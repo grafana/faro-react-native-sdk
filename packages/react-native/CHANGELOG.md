@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.0.2](https://github.com/grafana/faro-react-native-sdk/compare/faro-react-native-v2.0.1...faro-react-native-v2.0.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **deps:** drop obsolete resolution pins, move tar to 8 ([#309](https://github.com/grafana/faro-react-native-sdk/issues/309)) ([9566389](https://github.com/grafana/faro-react-native-sdk/commit/95663890f96277c85118b11d5b45070c3ae4345a))
+* **deps:** update dependency org.robolectric:robolectric to v4.18.1 ([#281](https://github.com/grafana/faro-react-native-sdk/issues/281)) ([4eee8c5](https://github.com/grafana/faro-react-native-sdk/commit/4eee8c58fbc0f853b0c7e297d951b4afe8e2ecf0))
+
 ## [2.0.1](https://github.com/grafana/faro-react-native-sdk/compare/faro-react-native-v2.0.0...faro-react-native-v2.0.1) (2026-12-02)
 
 ### Bug Fixes
