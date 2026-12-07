@@ -186,6 +186,45 @@ describe('CrashReportingInstrumentation', () => {
     );
   });
 
+  it('replays a trace-less Android native crash that names its signal', async () => {
+    const setup = setupAndroidReplay([
+      createCrashReport({
+        description: 'Application crash (Native)',
+        reportId: 'report-signal-only',
+        signal: 'SIGSEGV (11)',
+        status: 11,
+        trace: undefined,
+      }),
+    ]);
+    androidInstrumentations.push(setup.instrumentation);
+
+    await setup.testable.processCrashReports(setup.nativeModule);
+
+    expect(setup.sendSpy).toHaveBeenCalledTimes(1);
+    const item = setup.sendSpy.mock.calls[0]?.[0]?.[0] as TransportItem<ExceptionEvent>;
+    expect(item.payload.type).toBe('crash');
+    expect(item.payload.fatal).toBe(true);
+    expect(item.payload.context?.signal).toBe('SIGSEGV (11)');
+    expect(item.payload.context?.trace).toBeUndefined();
+    expect(setup.nativeModule.acknowledgeCrashReports).toHaveBeenCalledWith(['report-signal-only']);
+  });
+
+  it('acknowledges but does not send a trace-less Android native crash without a signal', async () => {
+    const setup = setupAndroidReplay([
+      createCrashReport({
+        description: 'Application crash (Native)',
+        reportId: 'report-no-signal',
+        trace: undefined,
+      }),
+    ]);
+    androidInstrumentations.push(setup.instrumentation);
+
+    await setup.testable.processCrashReports(setup.nativeModule);
+
+    expect(setup.sendSpy).not.toHaveBeenCalled();
+    expect(setup.nativeModule.acknowledgeCrashReports).toHaveBeenCalledWith(['report-no-signal']);
+  });
+
   describe.each([
     ['Android', AndroidCrashReportingInstrumentation],
     ['iOS', IosCrashReportingInstrumentation],

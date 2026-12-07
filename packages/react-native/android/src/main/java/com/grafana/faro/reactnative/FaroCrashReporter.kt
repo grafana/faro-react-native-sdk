@@ -117,6 +117,20 @@ object FaroCrashReporter {
                     processName = it.processName.orEmpty(),
                 )
             }
+            // Android keeps old exits for days. Drop delivered ones before any trace is read, so a
+            // normal launch does not reread every retained tombstone.
+            .filterKeys { key ->
+                !FaroCrashSessionStore.isReportAcknowledged(
+                    context,
+                    FaroCrashIds.reportId(
+                        packageName = context.packageName,
+                        timestampMs = key.timestampMs,
+                        pid = key.pid,
+                        processName = key.processName,
+                    ),
+                    nowMs,
+                )
+            }
             .mapValues { (_, exits) -> pickBestExitInfo(exits) }
             .entries
             .sortedBy { it.key.timestampMs }
@@ -219,7 +233,7 @@ object FaroCrashReporter {
      * Prefer the row that already carries a trace stream; otherwise keep the first entry.
      */
     private fun pickBestExitInfo(exits: List<ApplicationExitInfo>): ApplicationExitInfo {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || exits.size == 1) {
             return exits.first()
         }
 
@@ -359,15 +373,22 @@ object FaroCrashReporter {
                         "[Faro crash native] Exporting crash report with tombstone trace (${trace.lineSequence().count()} lines) preview=$preview",
                     )
                 }
-            } else if (!hasMeaningfulDescription(exitInfo)) {
-                // Skip duplicate/no-signal rows that would surface as generic "crash" in the UI.
-                if (exitInfo.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) {
+            } else {
+                val fallbackSignal = signalForTraceLessNativeCrash(
+                    isNativeCrash = exitInfo.reason == ApplicationExitInfo.REASON_CRASH_NATIVE,
+                    status = exitInfo.status,
+                )
+                if (fallbackSignal != null) {
+                    // No usable tombstone, but the exit status still names the fatal signal.
+                    json.put("signal", fallbackSignal)
                     Log.w(
                         TAG,
-                        "[Faro crash native] Skipping CRASH_NATIVE without tombstone trace (traceInputStream was null and no cached native backtrace)",
+                        "[Faro crash native] Reporting CRASH_NATIVE without tombstone trace (signal=$fallbackSignal)",
                     )
+                } else if (!hasMeaningfulDescription(exitInfo)) {
+                    // Skip duplicate/no-signal rows that would surface as generic "crash" in the UI.
+                    return ExportResult.Ignored
                 }
-                return ExportResult.Ignored
             }
 
             ExportResult.Report(json.toString())
@@ -447,6 +468,38 @@ object FaroCrashReporter {
             cached.length > exit.length -> cached
             else -> exit
         }
+    }
+
+    private val signalNames = mapOf(
+        1 to "SIGHUP",
+        2 to "SIGINT",
+        3 to "SIGQUIT",
+        4 to "SIGILL",
+        5 to "SIGTRAP",
+        6 to "SIGABRT",
+        7 to "SIGBUS",
+        8 to "SIGFPE",
+        9 to "SIGKILL",
+        10 to "SIGUSR1",
+        11 to "SIGSEGV",
+        12 to "SIGUSR2",
+        13 to "SIGPIPE",
+        14 to "SIGALRM",
+        15 to "SIGTERM",
+        16 to "SIGSTKFLT",
+        31 to "SIGSYS",
+    )
+
+    /**
+     * Signal label for a native crash that has no trace, in the tombstone format
+     * (`SIGSEGV (11)`). For REASON_CRASH_NATIVE, [ApplicationExitInfo.getStatus] is the signal
+     * number. Returns null when the exit is not a native crash or carries no signal.
+     */
+    internal fun signalForTraceLessNativeCrash(isNativeCrash: Boolean, status: Int): String? {
+        if (!isNativeCrash || status !in 1..64) {
+            return null
+        }
+        return "${signalNames[status] ?: "SIG$status"} ($status)"
     }
 
     private fun readExitTrace(exitInfo: ApplicationExitInfo): ApplicationExitTraceReader.ParsedExitTrace {

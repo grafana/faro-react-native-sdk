@@ -154,6 +154,38 @@ describe('shouldSkipLowSignalCrashReport', () => {
     ).toBe(true);
   });
 
+  it('keeps trace-less native crashes that name their signal', () => {
+    expect(
+      shouldSkipLowSignalCrashReport({
+        ...baseCrash,
+        reason: 'CRASH_NATIVE',
+        status: 11,
+        signal: 'SIGSEGV (11)',
+        description: 'Application crash (Native)',
+      })
+    ).toBe(false);
+  });
+
+  it('still skips trace-less native crashes without a signal', () => {
+    expect(
+      shouldSkipLowSignalCrashReport({
+        ...baseCrash,
+        reason: 'CRASH_NATIVE',
+        description: 'Application crash (Native)',
+      })
+    ).toBe(true);
+  });
+
+  it('still skips trace-less Java crash rows even if a signal is set', () => {
+    expect(
+      shouldSkipLowSignalCrashReport({
+        ...baseCrash,
+        signal: 'SIGKILL (9)',
+        description: 'Application crash (Java/Kotlin)',
+      })
+    ).toBe(true);
+  });
+
   it('keeps rows that carry a native trace', () => {
     expect(
       shouldSkipLowSignalCrashReport({

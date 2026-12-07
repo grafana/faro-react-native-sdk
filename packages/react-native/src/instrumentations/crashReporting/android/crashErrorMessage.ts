@@ -60,9 +60,15 @@ export function shouldSkipCrashReport(crash: CrashReport): boolean {
 /**
  * Skip duplicate ApplicationExitInfo rows that have no stack and no useful title.
  * These surface in the plugin as a second generic `crash` row for a single button press.
+ * A native crash that names its signal is kept even without a trace: the tombstone can be
+ * missing or unreadable, and the signal is then the only record of the crash.
  */
 export function shouldSkipLowSignalCrashReport(crash: CrashReport): boolean {
   if (crash.trace?.trim()) {
+    return false;
+  }
+
+  if (crash.reason === 'CRASH_NATIVE' && crash.signal?.trim()) {
     return false;
   }
 
