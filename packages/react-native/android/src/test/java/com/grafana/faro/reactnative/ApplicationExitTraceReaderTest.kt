@@ -93,14 +93,11 @@ class ApplicationExitTraceReaderTest {
 
     @Test
     fun parse_skipsAFieldLargerThanTheFieldCapWithoutCopyingIt() {
-        // A 2 MiB signal message: over the 1 MiB field cap, so it is skipped, and the thread still parses.
+        // A 2 MiB signal message before the thread: over the 1 MiB field cap, so it is skipped and
+        // parsing continues to the thread.
         val signal = TombstoneProtos.Signal.newBuilder().setName("SIGSEGV").setNumber(11).build().toByteArray() +
             lengthDelimited(field = 15, payload = ByteArray(2 * 1024 * 1024))
-        val tombstone = TombstoneProtos.Tombstone.newBuilder()
-            .setTid(crashTid)
-            .putThreads(crashTid, thread(crashTid, "mqt_js", "/data/app/lib/arm64-v8a/libcrash.so"))
-            .build()
-            .toByteArray() + lengthDelimited(field = 10, payload = signal)
+        val tombstone = lengthDelimited(field = 10, payload = signal) + crashingThreadOnly()
 
         val parsed = TombstoneWireParser.parse(ByteArrayInputStream(tombstone))
 
@@ -132,6 +129,29 @@ class ApplicationExitTraceReaderTest {
         assertEquals(setOf(crashTid), parsed!!.threads.keys)
         assertTrue(parsed.abortMessage.startsWith("b"))
         assertTrue(parsed.abortMessage.endsWith("(d"))
+    }
+
+    @Test
+    fun readTrace_doesNotReportAnotherThreadWhenTheCrashingThreadIsTooLarge() {
+        val oversizedCrashThread = TombstoneProtos.Thread.newBuilder()
+            .mergeFrom(thread(crashTid, "mqt_js", "/data/app/lib/arm64-v8a/libcrash.so"))
+            .setName("x".repeat(2 * 1024 * 1024))
+            .build()
+        val tombstone = TombstoneProtos.Tombstone.newBuilder()
+            .setArch(TombstoneProtos.Architecture.ARM64)
+            .setPid(1000)
+            .setTid(crashTid)
+            .putThreads(7, thread(7, "worker", "/data/app/lib/arm64-v8a/libother.so"))
+            .build()
+            .toByteArray() +
+            TombstoneProtos.Tombstone.newBuilder().putThreads(crashTid, oversizedCrashThread).build().toByteArray()
+
+        assertEquals(null, TombstoneWireParser.parse(ByteArrayInputStream(tombstone)))
+        val trace = ApplicationExitTraceReader.readTrace(
+            ByteArrayInputStream(tombstone),
+            expectsProtobufTombstone = true,
+        )
+        assertEquals("", trace.text)
     }
 
     /** tid, then the crashing thread, serialized after whatever the caller puts in front. */

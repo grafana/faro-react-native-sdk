@@ -49,6 +49,17 @@ class FaroCrashReporterExitInfoTest {
     }
 
     @Test
+    fun takesTheSignalFromTheExitStatusWhenTheTombstoneHasNone() {
+        val tombstone = TombstoneFixtures.largeTombstone().toBuilder().clearSignalInfo().build().toByteArray()
+        addNativeExit(status = 11, trace = ByteArrayInputStream(tombstone))
+
+        val report = singleReport()
+
+        assertEquals("SIGSEGV (11)", report.getString("signal"))
+        assertTrue(report.getString("trace").contains("libcrash.so"))
+    }
+
+    @Test
     fun reportsATraceLessNativeCrashWithTheSignalFromTheExitStatus() {
         addNativeExit(status = 11, trace = null)
 

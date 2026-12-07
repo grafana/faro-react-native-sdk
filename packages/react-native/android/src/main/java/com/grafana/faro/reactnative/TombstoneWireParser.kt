@@ -126,6 +126,9 @@ internal object TombstoneWireParser {
         var signalName = ""
         var signalNumber = 0
         var abortMessage = ""
+
+        /** The crashing thread's entry was found but skipped for being over [MAX_FIELD_BYTES]. */
+        var crashThreadTooLarge = false
         val threads = linkedMapOf<Int, ParsedThreadData>()
         val memoryMappings = mutableListOf<ParsedMemoryMapping>()
     }
@@ -133,8 +136,10 @@ internal object TombstoneWireParser {
     /** Returns null unless a thread with a backtrace was read. */
     private fun parseMessage(input: CodedInputStream): ParsedTombstoneData? {
         val fields = TombstoneFields()
+        var complete = false
         try {
             readTombstoneFields(input, fields)
+            complete = true
         } catch (_: IOException) {
             // Truncated or malformed. Keep the fields read before this point.
         } catch (_: IndexOutOfBoundsException) {
@@ -142,6 +147,13 @@ internal object TombstoneWireParser {
         }
 
         if (fields.threads.values.none { it.backtrace.isNotEmpty() }) {
+            return null
+        }
+        // Another thread is only a fallback when the tombstone has no crashing thread at all. If the
+        // crashing thread was skipped, or may sit after a truncation, the fallback would be reported
+        // under its id; return null so the caller uses the cached trace or the exit status instead.
+        val crashThreadMissing = fields.tid != 0 && fields.threads[fields.tid] == null
+        if (crashThreadMissing && (fields.crashThreadTooLarge || !complete)) {
             return null
         }
 
@@ -175,13 +187,7 @@ internal object TombstoneWireParser {
                 // Bounded like the other fields. Decoded leniently: it is display text and comes before
                 // the threads, so invalid UTF-8 must not end the parse and lose the crash.
                 14 -> readBoundedBytes(input)?.let { fields.abortMessage = String(it, Charsets.UTF_8) }
-                16 -> readThreadMapEntry(
-                    input,
-                    crashTid = fields.tid,
-                    keepOtherThread = fields.threads.values.none { it.backtrace.isNotEmpty() },
-                )?.let { (threadId, thread) ->
-                    fields.threads[threadId] = thread
-                }
+                16 -> readThreadMapEntry(input, fields)
                 17 -> if (fields.memoryMappings.size < MAX_MEMORY_MAPPINGS) {
                     readBoundedBytes(input)?.let { fields.memoryMappings.add(parseMemoryMapping(it)) }
                 } else {
@@ -198,11 +204,9 @@ internal object TombstoneWireParser {
      * while [keepOtherThread] is set: the first thread with a backtrace is kept as the formatter's
      * fallback for a tombstone without an entry for the crashing thread.
      */
-    private fun readThreadMapEntry(
-        input: CodedInputStream,
-        crashTid: Int,
-        keepOtherThread: Boolean,
-    ): Pair<Int, ParsedThreadData>? {
+    private fun readThreadMapEntry(input: CodedInputStream, fields: TombstoneFields) {
+        val crashTid = fields.tid
+        val keepOtherThread = fields.threads.values.none { it.backtrace.isNotEmpty() }
         val length = input.readRawVarint32()
         val previousLimit = input.pushLimit(length)
         var threadId = 0
@@ -217,13 +221,17 @@ internal object TombstoneWireParser {
                 2 -> if (!keepOtherThread && crashTid != 0 && threadId != 0 && threadId != crashTid) {
                     input.skipField(tag)
                 } else {
-                    thread = readBoundedBytes(input)?.let(::parseThread)
+                    val bytes = readBoundedBytes(input)
+                    if (bytes == null && crashTid != 0 && threadId == crashTid) {
+                        fields.crashThreadTooLarge = true
+                    }
+                    thread = bytes?.let(::parseThread)
                 }
                 else -> input.skipField(tag)
             }
         }
         input.popLimit(previousLimit)
-        return thread?.let { threadId to it }
+        thread?.let { fields.threads[threadId] = it }
     }
 
     private fun parseSignal(bytes: ByteArray): Pair<String, Int>? {
