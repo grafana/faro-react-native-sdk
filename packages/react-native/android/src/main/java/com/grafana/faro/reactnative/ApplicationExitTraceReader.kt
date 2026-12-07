@@ -46,6 +46,11 @@ internal object ApplicationExitTraceReader {
         } catch (error: Exception) {
             Log.w(TAG, "Failed to read ApplicationExitInfo trace: ${error.message}")
             ParsedExitTrace("")
+        } catch (_: OutOfMemoryError) {
+            // The buffers are local to this read, so the heap recovers once they are dropped. Without
+            // this catch the error would crash the app on every launch until the exit ages out.
+            Log.w(TAG, "Out of memory while reading ApplicationExitInfo trace; skipping it")
+            ParsedExitTrace("")
         }
     }
 

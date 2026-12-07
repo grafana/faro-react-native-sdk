@@ -1,5 +1,8 @@
 package com.grafana.faro.reactnative
 
+import com.grafana.faro.reactnative.TombstoneFixtures.largeTombstone
+import com.grafana.faro.reactnative.TombstoneFixtures.mappings
+import com.grafana.faro.reactnative.TombstoneFixtures.thread
 import com.grafana.faro.reactnative.tombstone.TombstoneProtos
 import java.io.ByteArrayInputStream
 import org.junit.Assert.assertEquals
@@ -10,7 +13,7 @@ import org.junit.Test
 
 class ApplicationExitTraceReaderTest {
 
-    private val crashTid = 4242
+    private val crashTid = TombstoneFixtures.CRASH_TID
 
     @Test
     fun readTrace_decodesTombstoneLargerThanTextPrefix() {
@@ -89,6 +92,46 @@ class ApplicationExitTraceReaderTest {
     }
 
     @Test
+    fun parse_skipsAFieldLargerThanTheFieldCapWithoutCopyingIt() {
+        // A 2 MiB signal message: over the 1 MiB field cap, so it is skipped, and the thread still parses.
+        val signal = TombstoneProtos.Signal.newBuilder().setName("SIGSEGV").setNumber(11).build().toByteArray() +
+            lengthDelimited(field = 15, payload = ByteArray(2 * 1024 * 1024))
+        val tombstone = TombstoneProtos.Tombstone.newBuilder()
+            .setTid(crashTid)
+            .putThreads(crashTid, thread(crashTid, "mqt_js", "/data/app/lib/arm64-v8a/libcrash.so"))
+            .build()
+            .toByteArray() + lengthDelimited(field = 10, payload = signal)
+
+        val parsed = TombstoneWireParser.parse(ByteArrayInputStream(tombstone))
+
+        assertNotNull(parsed)
+        assertEquals(setOf(crashTid), parsed!!.threads.keys)
+        assertEquals("", parsed.signalName)
+    }
+
+    @Test
+    fun parse_capsTheNumberOfMemoryMappings() {
+        val tombstone = TombstoneProtos.Tombstone.newBuilder()
+            .setTid(crashTid)
+            .putThreads(crashTid, thread(crashTid, "mqt_js", "/data/app/lib/arm64-v8a/libcrash.so"))
+            .addAllMemoryMappings(mappings(25_000))
+            .build()
+
+        val parsed = TombstoneWireParser.parse(ByteArrayInputStream(tombstone.toByteArray()))
+
+        assertNotNull(parsed)
+        assertEquals(20_000, parsed!!.memoryMappings.size)
+    }
+
+    private fun lengthDelimited(field: Int, payload: ByteArray): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val coded = com.google.protobuf.CodedOutputStream.newInstance(out)
+        coded.writeByteArray(field, payload)
+        coded.flush()
+        return out.toByteArray()
+    }
+
+    @Test
     fun readTrace_keepsTextTombstone() {
         val text = """
             *** *** *** *** *** *** *** *** *** *** *** *** *** *** *** ***
@@ -104,44 +147,5 @@ class ApplicationExitTraceReaderTest {
 
         assertEquals(ApplicationExitTraceReader.TraceSource.TEXT_STREAM, trace.source)
         assertEquals(text, trace.text)
-    }
-
-    /** Crashing thread serialized last, after many large threads, then many memory mappings. */
-    private fun largeTombstone(): TombstoneProtos.Tombstone {
-        val builder = TombstoneProtos.Tombstone.newBuilder()
-            .setArch(TombstoneProtos.Architecture.ARM64)
-            .setPid(1000)
-            .setTid(crashTid)
-            .setSignalInfo(TombstoneProtos.Signal.newBuilder().setName("SIGSEGV").setNumber(11))
-        for (tid in 1..120) {
-            builder.putThreads(tid, thread(tid, "worker-$tid", "/data/app/lib/arm64-v8a/libother.so", frames = 60))
-        }
-        builder.putThreads(crashTid, thread(crashTid, "mqt_js", "/data/app/lib/arm64-v8a/libcrash.so"))
-        builder.addAllMemoryMappings(mappings(2_000))
-        return builder.build()
-    }
-
-    private fun thread(id: Int, name: String, library: String, frames: Int = 3): TombstoneProtos.Thread {
-        val builder = TombstoneProtos.Thread.newBuilder().setId(id).setName(name)
-        for (index in 0 until frames) {
-            builder.addCurrentBacktrace(
-                TombstoneProtos.BacktraceFrame.newBuilder()
-                    .setPc(0x1234L + index)
-                    .setFileName(library)
-                    .setFunctionName(if (index == 0 && library.endsWith("libcrash.so")) "crash_here" else "_ZN8facebook5react" + "x".repeat(200))
-                    .setFunctionOffset(8)
-                    .setBuildId("0123456789abcdef0123456789abcdef01234567"),
-            )
-        }
-        return builder.build()
-    }
-
-    private fun mappings(count: Int): List<TombstoneProtos.MemoryMapping> = (0 until count).map { index ->
-        TombstoneProtos.MemoryMapping.newBuilder()
-            .setBeginAddress(0x7000_0000L + index * 0x1000L)
-            .setEndAddress(0x7000_1000L + index * 0x1000L)
-            .setMappingName("/data/app/~~abcdef/lib/arm64-v8a/libmapping$index.so")
-            .setBuildId("0123456789abcdef0123456789abcdef01234567")
-            .build()
     }
 }

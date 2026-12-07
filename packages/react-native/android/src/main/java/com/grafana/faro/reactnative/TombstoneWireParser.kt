@@ -18,8 +18,20 @@ import java.io.InputStream
  */
 internal object TombstoneWireParser {
 
-    /** Upper bound on bytes read or skipped from a stream, as a guard against a corrupt length. */
-    private const val MAX_STREAM_BYTES = 64 * 1024 * 1024
+    /**
+     * Upper bound on bytes read or skipped from a stream. Real tombstones are a few MiB; the cap
+     * keeps a corrupt or runaway stream from costing unbounded time and memory at startup.
+     */
+    private const val MAX_STREAM_BYTES = 16 * 1024 * 1024
+
+    /**
+     * Largest single field copied into memory (signal, a thread, a mapping). The crashing thread is
+     * tens of KiB; a larger field is corrupt or not needed and is skipped instead.
+     */
+    private const val MAX_FIELD_BYTES = 1024 * 1024
+
+    /** Memory mappings kept to name libraries; real apps have a few thousand. */
+    private const val MAX_MEMORY_MAPPINGS = 20_000
 
     private val architectureLabels = mapOf(
         0 to "arm",
@@ -51,6 +63,19 @@ internal object TombstoneWireParser {
      */
     fun parse(input: InputStream): ParsedTombstoneData? {
         return parseMessage(CodedInputStream.newInstance(ByteLimitedInputStream(input, MAX_STREAM_BYTES.toLong())))
+    }
+
+    /**
+     * Reads a length-delimited field into memory, or skips it and returns null when it is larger
+     * than [MAX_FIELD_BYTES], so a corrupt length never turns into a large allocation.
+     */
+    private fun readBoundedBytes(input: CodedInputStream): ByteArray? {
+        val length = input.readRawVarint32()
+        if (length < 0 || length > MAX_FIELD_BYTES) {
+            input.skipRawBytes(length)
+            return null
+        }
+        return input.readRawBytes(length)
     }
 
     /**
@@ -143,7 +168,7 @@ internal object TombstoneWireParser {
                 1 -> fields.arch = architectureLabels[input.readEnum()] ?: "unknown"
                 5 -> fields.pid = input.readUInt32()
                 6 -> fields.tid = input.readUInt32()
-                10 -> parseSignal(input.readBytes().toByteArray())?.let { signal ->
+                10 -> readBoundedBytes(input)?.let(::parseSignal)?.let { signal ->
                     fields.signalName = signal.first
                     fields.signalNumber = signal.second
                 }
@@ -155,7 +180,11 @@ internal object TombstoneWireParser {
                 )?.let { (threadId, thread) ->
                     fields.threads[threadId] = thread
                 }
-                17 -> fields.memoryMappings.add(parseMemoryMapping(input.readBytes().toByteArray()))
+                17 -> if (fields.memoryMappings.size < MAX_MEMORY_MAPPINGS) {
+                    readBoundedBytes(input)?.let { fields.memoryMappings.add(parseMemoryMapping(it)) }
+                } else {
+                    input.skipField(tag)
+                }
                 else -> input.skipField(tag)
             }
         }
@@ -186,7 +215,7 @@ internal object TombstoneWireParser {
                 2 -> if (!keepOtherThread && crashTid != 0 && threadId != 0 && threadId != crashTid) {
                     input.skipField(tag)
                 } else {
-                    thread = parseThread(input.readBytes().toByteArray())
+                    thread = readBoundedBytes(input)?.let(::parseThread)
                 }
                 else -> input.skipField(tag)
             }
