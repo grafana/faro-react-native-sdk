@@ -126,6 +126,7 @@ test('allows only the documented recovery files to differ', async () => {
   for (const path of [
     '.github/scripts/prepare-release-recovery.test.cjs',
     '.github/scripts/publish-release.test.cjs',
+    '.github/scripts/release-notes-to-slack.pl',
     '.github/workflows/pull-request.yml',
     '.github/workflows/release-please.yml',
     'CONTRIBUTING.md',
