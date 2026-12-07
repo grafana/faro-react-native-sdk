@@ -172,7 +172,9 @@ internal object TombstoneWireParser {
                     fields.signalName = signal.first
                     fields.signalNumber = signal.second
                 }
-                14 -> fields.abortMessage = input.readStringRequireUtf8()
+                // Bounded like the other fields. Decoded leniently: it is display text and comes before
+                // the threads, so invalid UTF-8 must not end the parse and lose the crash.
+                14 -> readBoundedBytes(input)?.let { fields.abortMessage = String(it, Charsets.UTF_8) }
                 16 -> readThreadMapEntry(
                     input,
                     crashTid = fields.tid,

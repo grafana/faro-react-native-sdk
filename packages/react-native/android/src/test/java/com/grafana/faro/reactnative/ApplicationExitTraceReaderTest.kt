@@ -110,6 +110,38 @@ class ApplicationExitTraceReaderTest {
     }
 
     @Test
+    fun parse_skipsAnAbortMessageLargerThanTheFieldCap() {
+        val tombstone = lengthDelimited(field = 14, payload = ByteArray(2 * 1024 * 1024) { 'a'.code.toByte() }) +
+            crashingThreadOnly()
+
+        val parsed = TombstoneWireParser.parse(ByteArrayInputStream(tombstone))
+
+        assertNotNull(parsed)
+        assertEquals(setOf(crashTid), parsed!!.threads.keys)
+        assertEquals("", parsed.abortMessage)
+    }
+
+    @Test
+    fun parse_keepsTheCrashWhenTheAbortMessageIsNotValidUtf8() {
+        val invalidUtf8 = byteArrayOf('b'.code.toByte(), 0xC3.toByte(), 0x28, 'd'.code.toByte())
+        val tombstone = lengthDelimited(field = 14, payload = invalidUtf8) + crashingThreadOnly()
+
+        val parsed = TombstoneWireParser.parse(ByteArrayInputStream(tombstone))
+
+        assertNotNull(parsed)
+        assertEquals(setOf(crashTid), parsed!!.threads.keys)
+        assertTrue(parsed.abortMessage.startsWith("b"))
+        assertTrue(parsed.abortMessage.endsWith("(d"))
+    }
+
+    /** tid, then the crashing thread, serialized after whatever the caller puts in front. */
+    private fun crashingThreadOnly(): ByteArray = TombstoneProtos.Tombstone.newBuilder()
+        .setTid(crashTid)
+        .putThreads(crashTid, thread(crashTid, "mqt_js", "/data/app/lib/arm64-v8a/libcrash.so"))
+        .build()
+        .toByteArray()
+
+    @Test
     fun parse_capsTheNumberOfMemoryMappings() {
         val tombstone = TombstoneProtos.Tombstone.newBuilder()
             .setTid(crashTid)
