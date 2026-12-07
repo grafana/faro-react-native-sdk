@@ -12,6 +12,8 @@ internal object ApplicationExitTraceReader {
 
     private const val TAG = "FaroCrashReporter"
     private const val MAX_TRACE_BYTES = 512 * 1024
+    // Protobuf tombstones also carry memory maps and logs, and a truncated message does not parse.
+    private const val MAX_TOMBSTONE_BYTES = 8 * 1024 * 1024
     private const val MAX_TRACE_LINES = 200
 
     data class ParsedExitTrace(
@@ -34,7 +36,12 @@ internal object ApplicationExitTraceReader {
 
         return try {
             val traceInputStream = exitInfo.traceInputStream ?: return ParsedExitTrace("")
-            val bytes = readAllBytes(traceInputStream)
+            val maxBytes = if (exitInfo.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) {
+                MAX_TOMBSTONE_BYTES
+            } else {
+                MAX_TRACE_BYTES
+            }
+            val bytes = readAllBytes(traceInputStream, maxBytes)
             if (bytes.isEmpty()) {
                 return ParsedExitTrace("")
             }
@@ -96,7 +103,7 @@ internal object ApplicationExitTraceReader {
         )
     }
 
-    private fun readAllBytes(input: java.io.InputStream): ByteArray {
+    private fun readAllBytes(input: java.io.InputStream, maxBytes: Int): ByteArray {
         val buffer = ByteArrayOutputStream()
         val chunk = ByteArray(8192)
         var total = 0
@@ -106,9 +113,9 @@ internal object ApplicationExitTraceReader {
                 break
             }
             total += read
-            if (total > MAX_TRACE_BYTES) {
-                Log.w(TAG, "ApplicationExitInfo trace exceeded ${MAX_TRACE_BYTES} bytes; truncating")
-                buffer.write(chunk, 0, read.coerceAtMost(MAX_TRACE_BYTES - (total - read)))
+            if (total > maxBytes) {
+                Log.w(TAG, "ApplicationExitInfo trace exceeded $maxBytes bytes; truncating")
+                buffer.write(chunk, 0, read.coerceAtMost(maxBytes - (total - read)))
                 break
             }
             buffer.write(chunk, 0, read)
