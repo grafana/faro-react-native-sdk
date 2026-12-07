@@ -156,7 +156,33 @@ describe('CrashReportingInstrumentation', () => {
     expect(item.payload.fatal).toBe(true);
     expect(item.payload.context?.mechanism).toBe('crash');
     expect(item.payload.context?.signal).toBe('SIGSEGV (11)');
+    expect(item.payload.context?.reason).toBe('CRASH_NATIVE');
     expect(item.payload.context?.trace).toContain('#00 pc');
+  });
+
+  it('sends the exit reason of an OS kill in the exception context', () => {
+    const transport = new MockTransport();
+    const instrumentation = new AndroidCrashReportingInstrumentation();
+    initializeFaro(
+      mockConfig({
+        transports: [transport],
+        instrumentations: [instrumentation],
+      })
+    );
+
+    (
+      instrumentation as unknown as {
+        sendCrashReport: (crash: CrashReport) => void;
+      }
+    ).sendCrashReport({
+      reason: 'LOW_MEMORY',
+      description: 'Application terminated due to low memory',
+      timestamp: 1710000000000,
+    });
+
+    const item = transport.items[0] as TransportItem<ExceptionEvent>;
+    expect(item.payload.context?.reason).toBe('LOW_MEMORY');
+    expect(item.payload.value).toBe('Application terminated due to low memory');
   });
 
   it('replays a recovered crash with its original session and timestamp without changing the live session', async () => {
