@@ -154,6 +154,52 @@ class ApplicationExitTraceReaderTest {
         assertEquals("", trace.text)
     }
 
+    @Test
+    fun readTrace_doesNotReportAWorkerWhenTheRetryPrefixEndsRightAfterIt() {
+        // tid, padding, then a worker that ends exactly at the 512 KiB prefix, then an oversized
+        // crashing thread. The stream parse rejects it; the prefix retry must not report the worker.
+        val head = TombstoneProtos.Tombstone.newBuilder().setArch(TombstoneProtos.Architecture.ARM64).setPid(1000)
+            .setTid(crashTid).build().toByteArray()
+        val worker = TombstoneProtos.Tombstone.newBuilder()
+            .putThreads(7, thread(7, "worker", "/data/app/lib/arm64-v8a/libother.so")).build().toByteArray()
+        val prefixBytes = 512 * 1024
+        val padding = lengthDelimited(field = 15, payload = ByteArray(prefixBytes - head.size - worker.size - 4))
+        val oversizedCrashThread = TombstoneProtos.Thread.newBuilder()
+            .mergeFrom(thread(crashTid, "mqt_js", "/data/app/lib/arm64-v8a/libcrash.so"))
+            .setName("x".repeat(2 * 1024 * 1024))
+            .build()
+        val crash = TombstoneProtos.Tombstone.newBuilder().putThreads(crashTid, oversizedCrashThread).build().toByteArray()
+        val tombstone = head + padding + worker + crash
+        assertEquals("worker must end exactly at the prefix", prefixBytes, head.size + padding.size + worker.size)
+
+        val trace = ApplicationExitTraceReader.readTrace(
+            ByteArrayInputStream(tombstone),
+            expectsProtobufTombstone = true,
+        )
+
+        assertEquals("", trace.text)
+    }
+
+    @Test
+    fun readTrace_doesNotReportAWorkerWhenTidComesAfterAnOversizedCrashingThread() {
+        // Valid protobuf order, though not what Android writes: threads first, tid last.
+        val oversizedCrashThread = TombstoneProtos.Thread.newBuilder()
+            .mergeFrom(thread(crashTid, "mqt_js", "/data/app/lib/arm64-v8a/libcrash.so"))
+            .setName("x".repeat(2 * 1024 * 1024))
+            .build()
+        val tombstone = TombstoneProtos.Tombstone.newBuilder()
+            .putThreads(7, thread(7, "worker", "/data/app/lib/arm64-v8a/libother.so")).build().toByteArray() +
+            TombstoneProtos.Tombstone.newBuilder().putThreads(crashTid, oversizedCrashThread).build().toByteArray() +
+            TombstoneProtos.Tombstone.newBuilder().setPid(1000).setTid(crashTid).build().toByteArray()
+
+        assertEquals(null, TombstoneWireParser.parse(ByteArrayInputStream(tombstone)))
+        val trace = ApplicationExitTraceReader.readTrace(
+            ByteArrayInputStream(tombstone),
+            expectsProtobufTombstone = true,
+        )
+        assertEquals("", trace.text)
+    }
+
     /** tid, then the crashing thread, serialized after whatever the caller puts in front. */
     private fun crashingThreadOnly(): ByteArray = TombstoneProtos.Tombstone.newBuilder()
         .setTid(crashTid)

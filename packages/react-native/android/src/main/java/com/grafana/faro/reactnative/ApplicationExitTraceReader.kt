@@ -93,7 +93,9 @@ internal object ApplicationExitTraceReader {
 
     private fun parseProtobufTombstone(stream: InputStream, prefix: ByteArray): ParsedExitTrace {
         // The prefix covers the wrapped tombstone format, which the stream parser does not handle.
-        val parsed = TombstoneWireParser.parse(stream) ?: TombstoneWireParser.parse(prefix)
+        // A full prefix may be followed by more bytes, so it may end before the crashing thread.
+        val parsed = TombstoneWireParser.parse(stream)
+            ?: TombstoneWireParser.parse(prefix, truncated = prefix.size >= TEXT_TRACE_BYTES)
         if (parsed == null) {
             Log.w(TAG, "[Faro crash native] Failed to parse tombstone protobuf")
             return ParsedExitTrace("")

@@ -42,12 +42,16 @@ internal object TombstoneWireParser {
         5 to "unknown",
     )
 
-    fun parse(bytes: ByteArray): ParsedTombstoneData? {
+    /**
+     * Parses a tombstone held in memory. Set [truncated] when [bytes] is only the start of a longer
+     * tombstone: a parse that ends cleanly at a field boundary is then still treated as cut off.
+     */
+    fun parse(bytes: ByteArray, truncated: Boolean = false): ParsedTombstoneData? {
         if (bytes.isEmpty()) {
             return null
         }
 
-        parseMessage(CodedInputStream.newInstance(bytes))?.let { return it }
+        parseMessage(CodedInputStream.newInstance(bytes), truncated)?.let { return it }
 
         // Some Android builds wrap the tombstone in an outer message; scan nested payloads.
         for (nested in extractLengthDelimitedMessages(bytes)) {
@@ -127,19 +131,19 @@ internal object TombstoneWireParser {
         var signalNumber = 0
         var abortMessage = ""
 
-        /** The crashing thread's entry was found but skipped for being over [MAX_FIELD_BYTES]. */
-        var crashThreadTooLarge = false
+        /** Threads skipped for being over [MAX_FIELD_BYTES]; `tid` may only arrive after them. */
+        val oversizedThreadIds = mutableSetOf<Int>()
         val threads = linkedMapOf<Int, ParsedThreadData>()
         val memoryMappings = mutableListOf<ParsedMemoryMapping>()
     }
 
     /** Returns null unless a thread with a backtrace was read. */
-    private fun parseMessage(input: CodedInputStream): ParsedTombstoneData? {
+    private fun parseMessage(input: CodedInputStream, truncated: Boolean = false): ParsedTombstoneData? {
         val fields = TombstoneFields()
         var complete = false
         try {
             readTombstoneFields(input, fields)
-            complete = true
+            complete = !truncated
         } catch (_: IOException) {
             // Truncated or malformed. Keep the fields read before this point.
         } catch (_: IndexOutOfBoundsException) {
@@ -150,10 +154,11 @@ internal object TombstoneWireParser {
             return null
         }
         // Another thread is only a fallback when the tombstone has no crashing thread at all. If the
-        // crashing thread was skipped, or may sit after a truncation, the fallback would be reported
-        // under its id; return null so the caller uses the cached trace or the exit status instead.
-        val crashThreadMissing = fields.tid != 0 && fields.threads[fields.tid] == null
-        if (crashThreadMissing && (fields.crashThreadTooLarge || !complete)) {
+        // crashing thread was skipped, or it or `tid` may sit after a truncation, the fallback would
+        // be reported as the crash; return null so the caller uses the cached trace or the exit
+        // status instead.
+        val crashThreadMissing = fields.tid == 0 || fields.threads[fields.tid] == null
+        if (crashThreadMissing && (fields.tid in fields.oversizedThreadIds || !complete)) {
             return null
         }
 
@@ -222,8 +227,8 @@ internal object TombstoneWireParser {
                     input.skipField(tag)
                 } else {
                     val bytes = readBoundedBytes(input)
-                    if (bytes == null && crashTid != 0 && threadId == crashTid) {
-                        fields.crashThreadTooLarge = true
+                    if (bytes == null && threadId != 0) {
+                        fields.oversizedThreadIds.add(threadId)
                     }
                     thread = bytes?.let(::parseThread)
                 }
