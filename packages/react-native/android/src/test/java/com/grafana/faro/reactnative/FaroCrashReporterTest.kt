@@ -58,16 +58,16 @@ class FaroCrashReporterTest {
     }
 
     @Test
-    fun signalForTraceLessNativeCrash_namesTheFatalSignal() {
-        assertEquals("SIGSEGV (11)", FaroCrashReporter.signalForTraceLessNativeCrash(isNativeCrash = true, status = 11))
-        assertEquals("SIGABRT (6)", FaroCrashReporter.signalForTraceLessNativeCrash(isNativeCrash = true, status = 6))
-        assertEquals("SIG40 (40)", FaroCrashReporter.signalForTraceLessNativeCrash(isNativeCrash = true, status = 40))
+    fun signalFromExitStatus_namesTheFatalSignal() {
+        assertEquals("SIGSEGV (11)", FaroCrashReporter.signalFromExitStatus(isNativeCrash = true, status = 11))
+        assertEquals("SIGABRT (6)", FaroCrashReporter.signalFromExitStatus(isNativeCrash = true, status = 6))
+        assertEquals("SIG40 (40)", FaroCrashReporter.signalFromExitStatus(isNativeCrash = true, status = 40))
     }
 
     @Test
-    fun signalForTraceLessNativeCrash_ignoresExitsWithoutASignal() {
-        assertEquals(null, FaroCrashReporter.signalForTraceLessNativeCrash(isNativeCrash = true, status = 0))
-        assertEquals(null, FaroCrashReporter.signalForTraceLessNativeCrash(isNativeCrash = true, status = 255))
-        assertEquals(null, FaroCrashReporter.signalForTraceLessNativeCrash(isNativeCrash = false, status = 11))
+    fun signalFromExitStatus_ignoresExitsWithoutASignal() {
+        assertEquals(null, FaroCrashReporter.signalFromExitStatus(isNativeCrash = true, status = 0))
+        assertEquals(null, FaroCrashReporter.signalFromExitStatus(isNativeCrash = true, status = 255))
+        assertEquals(null, FaroCrashReporter.signalFromExitStatus(isNativeCrash = false, status = 11))
     }
 }

@@ -361,7 +361,14 @@ object FaroCrashReporter {
                 }
                 json.put("trace", trace)
 
-                val signal = parsedExitTrace.signal.trim()
+                // The tombstone signal can be missing (skipped field, cached trace); the exit status
+                // still names it for a native crash.
+                val signal = parsedExitTrace.signal.trim().ifEmpty {
+                    signalFromExitStatus(
+                        isNativeCrash = exitInfo.reason == ApplicationExitInfo.REASON_CRASH_NATIVE,
+                        status = exitInfo.status,
+                    ).orEmpty()
+                }
                 if (signal.isNotEmpty()) {
                     json.put("signal", signal)
                 }
@@ -374,7 +381,7 @@ object FaroCrashReporter {
                     )
                 }
             } else {
-                val fallbackSignal = signalForTraceLessNativeCrash(
+                val fallbackSignal = signalFromExitStatus(
                     isNativeCrash = exitInfo.reason == ApplicationExitInfo.REASON_CRASH_NATIVE,
                     status = exitInfo.status,
                 )
@@ -491,11 +498,11 @@ object FaroCrashReporter {
     )
 
     /**
-     * Signal label for a native crash that has no trace, in the tombstone format
+     * Signal label for a native crash from its exit status, in the tombstone format
      * (`SIGSEGV (11)`). For REASON_CRASH_NATIVE, [ApplicationExitInfo.getStatus] is the signal
      * number. Returns null when the exit is not a native crash or carries no signal.
      */
-    internal fun signalForTraceLessNativeCrash(isNativeCrash: Boolean, status: Int): String? {
+    internal fun signalFromExitStatus(isNativeCrash: Boolean, status: Int): String? {
         if (!isNativeCrash || status !in 1..64) {
             return null
         }
