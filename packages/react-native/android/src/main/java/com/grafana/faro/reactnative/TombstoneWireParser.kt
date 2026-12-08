@@ -213,6 +213,11 @@ internal object TombstoneWireParser {
         val crashTid = fields.tid
         val keepOtherThread = fields.threads.values.none { it.backtrace.isNotEmpty() }
         val length = input.readRawVarint32()
+        // An entry cannot be larger than the stream cap. Rejecting it also keeps the limit below
+        // Int.MAX_VALUE, which `bytesUntilLimit` reports as "no limit".
+        if (length < 0 || length > MAX_STREAM_BYTES) {
+            throw IOException("Tombstone threads entry length $length is out of range")
+        }
         val previousLimit = input.pushLimit(length)
         var threadId = 0
         var thread: ParsedThreadData? = null
@@ -234,6 +239,11 @@ internal object TombstoneWireParser {
                 }
                 else -> input.skipField(tag)
             }
+        }
+        // `readTag()` also returns 0 when the stream ends inside the entry. Treat that as a cut-off,
+        // so an entry with only its key does not leave the parse looking complete.
+        if (input.bytesUntilLimit > 0) {
+            throw IOException("Tombstone ended inside a threads entry")
         }
         input.popLimit(previousLimit)
         thread?.let { fields.threads[threadId] = it }

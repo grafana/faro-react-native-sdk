@@ -200,6 +200,33 @@ class ApplicationExitTraceReaderTest {
         assertEquals("", trace.text)
     }
 
+    @Test
+    fun readTrace_doesNotReportAWorkerWhenTheStreamEndsInsideTheCrashingThreadEntry() {
+        // tid, a worker, then the crashing thread's entry cut off right after its key: no stack.
+        val head = TombstoneProtos.Tombstone.newBuilder().setArch(TombstoneProtos.Architecture.ARM64).setPid(1000)
+            .setTid(crashTid)
+            .putThreads(7, thread(7, "worker", "/data/app/lib/arm64-v8a/libother.so"))
+            .build()
+            .toByteArray()
+        val crash = TombstoneProtos.Tombstone.newBuilder()
+            .putThreads(crashTid, thread(crashTid, "mqt_js", "/data/app/lib/arm64-v8a/libcrash.so"))
+            .build()
+            .toByteArray()
+        val entry = com.google.protobuf.CodedInputStream.newInstance(crash)
+        entry.readTag() // threads
+        entry.readRawVarint32() // entry length
+        entry.readTag() // key
+        assertEquals(crashTid, entry.readUInt32())
+        val tombstone = head + crash.copyOf(entry.totalBytesRead)
+
+        assertEquals(null, TombstoneWireParser.parse(ByteArrayInputStream(tombstone)))
+        val trace = ApplicationExitTraceReader.readTrace(
+            ByteArrayInputStream(tombstone),
+            expectsProtobufTombstone = true,
+        )
+        assertEquals("", trace.text)
+    }
+
     /** tid, then the crashing thread, serialized after whatever the caller puts in front. */
     private fun crashingThreadOnly(): ByteArray = TombstoneProtos.Tombstone.newBuilder()
         .setTid(crashTid)
