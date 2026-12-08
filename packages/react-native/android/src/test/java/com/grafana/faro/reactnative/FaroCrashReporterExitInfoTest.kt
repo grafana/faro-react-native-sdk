@@ -71,6 +71,19 @@ class FaroCrashReporterExitInfoTest {
     }
 
     @Test
+    fun reportsTheSignalWhenReadingTheTraceRunsOutOfMemory() {
+        val throwing = object : InputStream() {
+            override fun read(): Int = throw OutOfMemoryError("test")
+        }
+        addNativeExit(status = 11, trace = throwing)
+
+        val report = singleReport()
+
+        assertEquals("SIGSEGV (11)", report.getString("signal"))
+        assertFalse(report.has("trace"))
+    }
+
+    @Test
     fun skipsATraceLessNativeCrashWithoutASignal() {
         addNativeExit(status = 0, trace = null)
 
