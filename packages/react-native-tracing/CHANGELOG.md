@@ -2,18 +2,16 @@
 
 ## [4.0.2](https://github.com/grafana/faro-react-native-sdk/compare/faro-react-native-tracing-v4.0.1...faro-react-native-tracing-v4.0.2) (2026-12-09)
 
-
 ### Bug Fixes
 
-* **deps:** drop obsolete resolution pins, move tar to 8 ([#309](https://github.com/grafana/faro-react-native-sdk/issues/309)) ([9566389](https://github.com/grafana/faro-react-native-sdk/commit/95663890f96277c85118b11d5b45070c3ae4345a))
-* **tracing:** link Faro events to the active span ([#288](https://github.com/grafana/faro-react-native-sdk/issues/288)) ([e6ee9d2](https://github.com/grafana/faro-react-native-sdk/commit/e6ee9d240b44c95501684b1bcf8dbcf6a1cbc124))
-
+- **deps:** drop obsolete resolution pins, move tar to 8 ([#309](https://github.com/grafana/faro-react-native-sdk/issues/309)) ([9566389](https://github.com/grafana/faro-react-native-sdk/commit/95663890f96277c85118b11d5b45070c3ae4345a))
+- **tracing:** link Faro events to the active span ([#288](https://github.com/grafana/faro-react-native-sdk/issues/288)) ([e6ee9d2](https://github.com/grafana/faro-react-native-sdk/commit/e6ee9d240b44c95501684b1bcf8dbcf6a1cbc124))
 
 ### Dependencies
 
-* The following workspace dependencies were updated
-  * dependencies
-    * @grafana/faro-react-native bumped to 2.1.0
+- The following workspace dependencies were updated
+  - dependencies
+    - @grafana/faro-react-native bumped to 2.1.0
 
 ## [4.0.1](https://github.com/grafana/faro-react-native-sdk/compare/faro-react-native-tracing-v4.0.0...faro-react-native-tracing-v4.0.1) (2026-12-02)
 
