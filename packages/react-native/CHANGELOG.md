@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.1.0](https://github.com/grafana/faro-react-native-sdk/compare/faro-react-native-v2.0.1...faro-react-native-v2.1.0) (2026-12-09)
+
+
+### Features
+
+* **crash-reporting:** send the exit reason in the crash exception context ([#315](https://github.com/grafana/faro-react-native-sdk/issues/315)) ([d6f7cd1](https://github.com/grafana/faro-react-native-sdk/commit/d6f7cd1709d61a1bb22ff32d9d74d37ae156f5e5))
+
+
+### Bug Fixes
+
+* **deps:** drop obsolete resolution pins, move tar to 8 ([#309](https://github.com/grafana/faro-react-native-sdk/issues/309)) ([9566389](https://github.com/grafana/faro-react-native-sdk/commit/95663890f96277c85118b11d5b45070c3ae4345a))
+* **deps:** update dependency org.robolectric:robolectric to v4.18.1 ([#281](https://github.com/grafana/faro-react-native-sdk/issues/281)) ([4eee8c5](https://github.com/grafana/faro-react-native-sdk/commit/4eee8c58fbc0f853b0c7e297d951b4afe8e2ecf0))
+* **react-native:** bound tombstone parsing memory and test the export path ([#318](https://github.com/grafana/faro-react-native-sdk/issues/318)) ([a453f40](https://github.com/grafana/faro-react-native-sdk/commit/a453f40f2e0cc14b3cfba5a9cd2c6208563d5597))
+* **react-native:** report Android native crashes with large tombstones ([#316](https://github.com/grafana/faro-react-native-sdk/issues/316)) ([c6573b5](https://github.com/grafana/faro-react-native-sdk/commit/c6573b58b0120ad5011f91984fe25ecc757c92dc)), closes [#314](https://github.com/grafana/faro-react-native-sdk/issues/314)
+* **react-native:** treat a cut-off thread entry as a truncated tombstone ([#320](https://github.com/grafana/faro-react-native-sdk/issues/320)) ([03b2237](https://github.com/grafana/faro-react-native-sdk/commit/03b2237602c0892103fd9522a78a9c6b807a2585))
+
 ## [2.0.1](https://github.com/grafana/faro-react-native-sdk/compare/faro-react-native-v2.0.0...faro-react-native-v2.0.1) (2026-12-02)
 
 ### Bug Fixes
