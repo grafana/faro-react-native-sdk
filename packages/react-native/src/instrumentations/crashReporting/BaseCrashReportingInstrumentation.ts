@@ -232,6 +232,9 @@ export abstract class BaseCrashReportingInstrumentation extends BaseInstrumentat
     if (crash.signal) {
       context['signal'] = crash.signal;
     }
+    if (crash.reason) {
+      context['reason'] = crash.reason;
+    }
     if (crash.timestamp) {
       context['timestamp'] = String(crash.timestamp);
     }
