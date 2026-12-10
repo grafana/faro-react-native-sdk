@@ -44,7 +44,7 @@
     "@react-native/typescript-config": "0.88.1",
     "@types/react": "19.3.3",
     "@types/react-test-renderer": "19.3.1",
-    "eslint": "9.39.5",
+    "eslint": "10.16.0",
     "prettier": "2.8.8",
     "react-native-dotenv": "3.4.12",
     "react-test-renderer": "19.3.1",
