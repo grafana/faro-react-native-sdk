@@ -1,8 +1,9 @@
-import { NativeModules } from 'react-native';
+import { NativeModules, Platform } from 'react-native';
 
 import { BaseInstrumentation, VERSION } from '@grafana/faro-core';
 import type { API } from '@grafana/faro-core';
 
+import { AndroidFrameVisits } from './androidVisits';
 import type { FrameMetrics, FrameMonitoringOptions } from './types';
 
 /**
@@ -64,10 +65,12 @@ export class FrameMonitoringInstrumentation extends BaseInstrumentation {
   private generation = 0;
   private initializedApi: API | undefined;
   private nativeModule: typeof NativeModules.FaroReactNativeModule | null = null;
+  private visits?: AndroidFrameVisits;
 
   constructor(options: FrameMonitoringOptions = {}) {
     super();
     this.options = {
+      androidPerViewFrames: options.androidPerViewFrames ?? false,
       targetFps: options.targetFps ?? DEFAULT_TARGET_FPS,
       frozenFrameThresholdMs: options.frozenFrameThresholdMs ?? DEFAULT_FROZEN_FRAME_THRESHOLD_MS,
       refreshRatePollingInterval: options.refreshRatePollingInterval ?? DEFAULT_REFRESH_RATE_POLLING_INTERVAL,
@@ -92,6 +95,12 @@ export class FrameMonitoringInstrumentation extends BaseInstrumentation {
 
     this.nativeModule = nativeModule;
     this.initializedApi = this.api;
+
+    if (Platform.OS === 'android' && this.options.androidPerViewFrames) {
+      this.visits = new AndroidFrameVisits(this, nativeModule);
+      this.visits.start(this.options.refreshRatePollingInterval);
+      return;
+    }
 
     // Start native frame monitoring with configuration
     this.startNativeMonitoring(nativeModule);
@@ -200,6 +209,11 @@ export class FrameMonitoringInstrumentation extends BaseInstrumentation {
     this.nativeModule = null;
     this.initializedApi = undefined;
     this.generation++;
+    if (this.visits) {
+      this.visits.stop();
+      this.visits = undefined;
+      return;
+    }
     // Stop polling
     if (this.pollingIntervalId !== null) {
       clearInterval(this.pollingIntervalId);

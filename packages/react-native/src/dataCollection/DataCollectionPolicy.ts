@@ -63,14 +63,14 @@ export class AsyncStorageDataCollectionPolicy implements DataCollectionPolicy {
 
   async enable(): Promise<void> {
     this._isEnabled = true;
-    await this.persistSetting();
     this.notifySubscribers();
+    await this.persistSetting();
   }
 
   async disable(): Promise<void> {
     this._isEnabled = false;
-    await this.persistSetting();
     this.notifySubscribers();
+    await this.persistSetting();
   }
 
   subscribe(callback: (isEnabled: boolean) => void): () => void {
@@ -132,6 +132,23 @@ export async function createDataCollectionPolicy(
  * Must be initialized before use.
  */
 let globalPolicy: DataCollectionPolicy | null = null;
+const policyReplacements = new Set<() => void>();
+
+/** Follow both changes to the current policy and replacement of the policy itself. */
+export function observeDataCollection(changed: () => void): () => void {
+  let unsubscribe: (() => void) | undefined;
+  const bind = () => {
+    unsubscribe?.();
+    unsubscribe = globalPolicy?.subscribe(changed);
+    changed();
+  };
+  policyReplacements.add(bind);
+  bind();
+  return () => {
+    policyReplacements.delete(bind);
+    unsubscribe?.();
+  };
+}
 
 /**
  * Initialize the global data collection policy.
@@ -155,8 +172,9 @@ let globalPolicy: DataCollectionPolicy | null = null;
 export async function initializeDataCollectionPolicy(
   options: DataCollectionPolicyOptions = {}
 ): Promise<DataCollectionPolicy> {
-  globalPolicy = await createDataCollectionPolicy(options);
-  return globalPolicy;
+  const policy = await createDataCollectionPolicy(options);
+  setDataCollectionPolicy(policy);
+  return policy;
 }
 
 /**
@@ -175,4 +193,5 @@ export function getDataCollectionPolicy(): DataCollectionPolicy | null {
  */
 export function setDataCollectionPolicy(policy: DataCollectionPolicy | null): void {
   globalPolicy = policy;
+  policyReplacements.forEach((changed) => changed());
 }

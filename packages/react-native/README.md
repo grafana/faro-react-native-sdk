@@ -1267,7 +1267,7 @@ The SDK automatically tracks app startup time from process start to Faro initial
 
 #### Frame Monitoring (Slow & Frozen Frames)
 
-Enable with `refreshRateVitals: true`. Uses native frame callbacks
+Enable with `refreshRateVitals: true`. The default reporter uses native frame callbacks
 (`CADisplayLink` on iOS, `Choreographer` on Android).
 
 **Defaults** (override via `frameMonitoringOptions`):
@@ -1302,6 +1302,22 @@ initializeFaro({
   },
 });
 ```
+
+**Per-visit Android frames.** To count individual frames for each screen, enable
+`refreshRateVitals: true` and set `frameMonitoringOptions: { androidPerViewFrames: true }`.
+Rebuild the Android app to include the native observer. This mode uses a focused,
+hardware-accelerated activity window on Android API 26 or later, a sampled Faro
+session and a named view. The built-in React Navigation handler also distinguishes
+separate visits to routes with the same name. It requires a Faro core whose
+transport exposes changes to `config.paused`, including 2.15.0.
+
+Each complete window reports the count of frames above 16 ms through 700 ms,
+and the count above 700 ms. Positive counts use `app.jank`. An observed zero uses
+`faro.jank.coverage`. Tracking targets 30 seconds and can report a shorter
+visit after navigation. Both events keep the screen and session from capture.
+A slow frame crossing a screen switch leaves the affected visits without counts.
+Backgrounding discards the unverified tail and foregrounding starts a fresh window.
+The Android option uses these events in place of the two legacy measurements.
 
 #### Performance Best Practices
 

@@ -290,7 +290,10 @@ export class SessionInstrumentation extends BaseInstrumentation {
     this.captureHandler = captureHandler;
     this.captureHandlerApi = this.api;
     this.captureHandlerTransports = registeredTransports;
-    installSessionCaptureHandler(registeredTransports, captureHandler);
+    installSessionCaptureHandler(registeredTransports, captureHandler, (id) => {
+      const session = SessionManagerClass.fetchUserSession();
+      return !this.isResettingSession && session?.sessionId === id && session.isSampled && isUserSessionValid(session);
+    });
   }
 
   initialize(): void {
