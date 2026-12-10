@@ -1307,9 +1307,11 @@ initializeFaro({
 `refreshRateVitals: true` and set `frameMonitoringOptions: { androidPerViewFrames: true }`.
 Rebuild the Android app to include the native observer. This mode uses a focused,
 hardware-accelerated activity window on Android API 26 or later, a sampled Faro
-session and a named view. The built-in React Navigation handler also distinguishes
-separate visits to routes with the same name. It requires a Faro core whose
-transport exposes changes to `config.paused`, including 2.15.0.
+session and a named view. The built-in React Navigation handler distinguishes
+separate visits to routes with the same name. A visit changes when the handler
+runs. If the new screen starts drawing before that callback, frames that finish
+before the callback still belong to the previous visit. This mode requires a Faro
+core whose transport exposes changes to `config.paused`, including 2.15.0.
 
 Each complete window reports the count of frames above 16 ms through 700 ms,
 and the count above 700 ms. Positive counts use `app.jank`. An observed zero uses
