@@ -38,15 +38,16 @@ export class AndroidFrameVisits {
     private readonly native: VisitBridge
   ) {}
 
+  static isSupported(native: Partial<VisitBridge>): native is VisitBridge {
+    return (
+      typeof native.startFrameVisits === 'function' &&
+      typeof native.setFrameVisit === 'function' &&
+      typeof native.getFrameVisitReports === 'function' &&
+      typeof native.stopFrameVisits === 'function'
+    );
+  }
+
   start(interval: number): void {
-    if (
-      typeof this.native.startFrameVisits !== 'function' ||
-      typeof this.native.setFrameVisit !== 'function' ||
-      typeof this.native.getFrameVisitReports !== 'function' ||
-      typeof this.native.stopFrameVisits !== 'function'
-    ) {
-      return;
-    }
     active?.stop();
     active = this;
     try {

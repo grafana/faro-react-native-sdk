@@ -1305,9 +1305,11 @@ initializeFaro({
 
 **Per-visit Android frames.** To count individual frames for each screen, enable
 `refreshRateVitals: true` and set `frameMonitoringOptions: { androidPerViewFrames: true }`.
-Rebuild the Android app to include the native observer. This mode uses a focused,
-hardware-accelerated activity window on Android API 26 or later, a sampled Faro
-session and a named view. The built-in React Navigation handler distinguishes
+Rebuild the Android app to include the native observer. Until then, a JavaScript-only
+update keeps the existing slow and frozen frame measurements instead of reporting
+per-visit counts. The observer requires a focused, hardware-accelerated activity
+window on Android API 26 or later, a sampled Faro session and a named view.
+The built-in React Navigation handler distinguishes
 separate visits to routes with the same name. A visit changes when the handler
 runs. If the new screen starts drawing before that callback, frames that finish
 before the callback still belong to the previous visit. This mode requires a Faro

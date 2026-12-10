@@ -181,3 +181,30 @@ it('starts an Android visit on a named screen through the SDK', () => {
   expect(native.setFrameVisit).toHaveBeenLastCalledWith(expect.any(String), expect.any(String));
   expect(native.startFrameMonitoring).not.toHaveBeenCalled();
 });
+
+it.each(['startFrameVisits', 'setFrameVisit', 'getFrameVisitReports', 'stopFrameVisits'])(
+  'uses only the legacy monitor when the native module lacks %s',
+  (method) => {
+    const module = jest.replaceProperty(NativeModules, 'FaroReactNativeModule', { ...native, [method]: undefined });
+    try {
+      start();
+      expect(native.startFrameMonitoring).toHaveBeenCalledTimes(1);
+      expect(native.startFrameVisits).not.toHaveBeenCalled();
+    } finally {
+      module.restore();
+    }
+  }
+);
+
+it('does not switch to legacy measurements when the native observer declines a visit', async () => {
+  await native.startFrameVisits.withImplementation(
+    () => false,
+    async () => {
+      start();
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(native.startFrameVisits).toHaveBeenCalled();
+      expect(native.getFrameVisitReports).not.toHaveBeenCalled();
+      expect(native.startFrameMonitoring).not.toHaveBeenCalled();
+    }
+  );
+});
