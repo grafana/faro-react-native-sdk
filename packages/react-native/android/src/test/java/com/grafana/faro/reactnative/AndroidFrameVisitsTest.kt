@@ -1,9 +1,11 @@
 package com.grafana.faro.reactnative
 
 import android.app.Activity
+import android.content.Context
 import android.os.Looper
 import android.view.ViewTreeObserver
-import com.facebook.react.bridge.BridgeReactContext
+import com.facebook.react.bridge.ReactApplicationContext
+import java.lang.reflect.Modifier
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
@@ -23,7 +25,16 @@ import org.robolectric.util.ReflectionHelpers
 @Config(manifest = Config.NONE, sdk = [34])
 @LooperMode(LooperMode.Mode.PAUSED)
 class AndroidFrameVisitsTest {
-    private fun context() = BridgeReactContext(RuntimeEnvironment.getApplication())
+    private fun context(): ReactApplicationContext {
+        // RN 0.74 has a concrete application context. Newer versions use BridgeReactContext.
+        val base = ReactApplicationContext::class.java
+        val type = if (Modifier.isAbstract(base.modifiers)) {
+            Class.forName("com.facebook.react.bridge.BridgeReactContext").asSubclass(base)
+        } else {
+            base
+        }
+        return type.getConstructor(Context::class.java).newInstance(RuntimeEnvironment.getApplication())
+    }
 
     @Test fun staleRuntimeAndProducerCannotChangeOrStopTheReplacement() {
         val a = context()
