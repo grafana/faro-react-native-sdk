@@ -50,6 +50,25 @@ describe('FrameMonitoringInstrumentation', () => {
     jest.useRealTimers();
   });
 
+  it('keeps legacy measurements after a JS-only update to an older Android app', async () => {
+    const native = getNativeModule();
+    native.getFrameMetrics.mockResolvedValue({ slowFrames: 2, frozenFrames: 1, frozenDurationMs: 850 });
+    const frame = new FrameMonitoringInstrumentation({ androidPerViewFrames: true, refreshRatePollingInterval: 1000 });
+    const transport = new MockTransport();
+    initializeFaro(mockConfig({ isolate: true, transports: [transport], instrumentations: [frame] }));
+
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(transport.items.map((item) => item.payload)).toMatchObject([
+      { type: 'app_frames_rate', values: { slow_frames: 2 } },
+      { type: 'app_frozen_frame', values: { frozen_frames: 1, frozen_duration: 850 } },
+    ]);
+    frame.destroy();
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(native.startFrameMonitoring).toHaveBeenCalledTimes(1);
+    expect(native.getFrameMetrics).toHaveBeenCalledTimes(1);
+    expect(native.stopFrameMonitoring).toHaveBeenCalledTimes(1);
+  });
+
   it('sends app_frozen_frame once per poll when frozen frames are reported', async () => {
     const transport = new MockTransport();
     getNativeModule().getFrameMetrics.mockResolvedValue({
