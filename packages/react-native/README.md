@@ -1306,8 +1306,9 @@ initializeFaro({
 **Per-visit Android frames.** To count individual frames for each screen, enable
 `refreshRateVitals: true` and set `frameMonitoringOptions: { androidPerViewFrames: true }`.
 Rebuild the Android app to include the native observer. If the installed app lacks
-the observer or Faro Core keeps its pause state private, the SDK keeps sending
-the existing slow and frozen frame measurements instead. The observer requires a
+the observer or Faro Core keeps its pause state private (as in 2.8.2 and 2.9.0),
+the SDK keeps sending the existing slow and frozen frame measurements instead.
+Per-visit reporting was verified with Core 2.10.0 and 2.15.0. The observer requires a
 focused, hardware-accelerated activity window on Android API 26 or later, a sampled
 Faro session and a named view.
 The built-in React Navigation handler distinguishes
@@ -1320,8 +1321,8 @@ and the count above 700 ms. Positive counts use `app.jank`. An observed zero use
 `faro.jank.coverage`. Tracking targets 30 seconds and can report a shorter
 visit after navigation. Both events keep the screen and session from capture.
 A slow frame crossing a screen switch leaves the affected visits without counts.
-If a dialog takes focus, the unfinished window is dropped and the SDK keeps up to
-64 completed reports for the next poll. Backgrounding clears the buffer; returning
+If a dialog takes focus, the SDK drops any windows it hasn't verified and keeps up to
+64 verified reports for the next poll. Backgrounding clears the buffer; returning
 to the app starts a fresh window.
 
 #### Performance Best Practices
