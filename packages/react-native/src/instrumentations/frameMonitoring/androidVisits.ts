@@ -1,7 +1,7 @@
 import { AppState } from 'react-native';
 
 import { genShortID } from '@grafana/faro-core';
-import type { API, BaseInstrumentation } from '@grafana/faro-core';
+import type { API, BaseInstrumentation, Meta } from '@grafana/faro-core';
 
 import { getDataCollectionPolicy, observeDataCollection } from '../../dataCollection/DataCollectionPolicy';
 import { frameVisitBoundaries } from '../../navigation/frameVisitBoundary';
@@ -47,7 +47,7 @@ export class AndroidFrameVisits {
     );
   }
 
-  start(interval: number): void {
+  start(interval: number): 'started' | 'unsupported' | 'failed' {
     active?.stop();
     active = this;
     try {
@@ -55,7 +55,7 @@ export class AndroidFrameVisits {
       const restorePause = observePause(config, this.sdk.transports.isPaused, this.sync);
       if (!restorePause) {
         this.stop();
-        return;
+        return 'unsupported';
       }
       this.cleanup.push(restorePause);
       this.visible = AppState.currentState === 'active';
@@ -64,8 +64,16 @@ export class AndroidFrameVisits {
         this.sync();
       });
       this.cleanup.push(() => subscription.remove());
-      metas.addListener(this.sync);
-      this.cleanup.push(() => metas.removeListener(this.sync));
+      const onMetaChange = (meta: Meta) => {
+        // setSession removes and re-adds its meta synchronously, even for the same ID.
+        if (this.producer && !meta.session) {
+          void Promise.resolve().then(this.sync);
+        } else {
+          this.sync();
+        }
+      };
+      metas.addListener(onMetaChange);
+      this.cleanup.push(() => metas.removeListener(onMetaChange));
       this.cleanup.push(observeDataCollection(this.sync));
 
       const beginNavigation = (key: string) => {
@@ -103,9 +111,11 @@ export class AndroidFrameVisits {
       const timer = setInterval(() => void this.drain(), delay);
       this.cleanup.push(() => clearInterval(timer));
       this.sync();
+      return 'started';
     } catch (error) {
       this.stop();
       this.sdk.logWarn('Android frame visits unavailable', error);
+      return 'failed';
     }
   }
 
@@ -165,7 +175,13 @@ export class AndroidFrameVisits {
         this.reset();
         return;
       }
-      if (this.current && (next.sessionId !== this.current.sessionId || next.eligible !== this.current.eligible)) {
+      if (
+        this.current &&
+        (next.sessionId !== this.current.sessionId ||
+          next.eligible !== this.current.eligible ||
+          next.session.overrides?.geoLocationTrackingEnabled !==
+            this.current.session.overrides?.geoLocationTrackingEnabled)
+      ) {
         this.reset();
       }
       if (

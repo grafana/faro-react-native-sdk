@@ -3,6 +3,8 @@ import { NativeModules, Platform } from 'react-native';
 import { BaseInstrumentation, VERSION } from '@grafana/faro-core';
 import type { API } from '@grafana/faro-core';
 
+import { getDataCollectionPolicy, observeDataCollection } from '../../dataCollection/DataCollectionPolicy';
+
 import { AndroidFrameVisits } from './androidVisits';
 import type { FrameMetrics, FrameMonitoringOptions } from './types';
 
@@ -66,6 +68,7 @@ export class FrameMonitoringInstrumentation extends BaseInstrumentation {
   private initializedApi: API | undefined;
   private nativeModule: typeof NativeModules.FaroReactNativeModule | null = null;
   private visits?: AndroidFrameVisits;
+  private unsubscribeFallback?: () => void;
 
   constructor(options: FrameMonitoringOptions = {}) {
     super();
@@ -96,13 +99,26 @@ export class FrameMonitoringInstrumentation extends BaseInstrumentation {
     this.nativeModule = nativeModule;
     this.initializedApi = this.api;
 
-    if (
-      Platform.OS === 'android' &&
-      this.options.androidPerViewFrames &&
-      AndroidFrameVisits.isSupported(nativeModule)
-    ) {
-      this.visits = new AndroidFrameVisits(this, nativeModule);
-      this.visits.start(this.options.refreshRatePollingInterval);
+    if (Platform.OS === 'android' && this.options.androidPerViewFrames) {
+      if (AndroidFrameVisits.isSupported(nativeModule)) {
+        this.visits = new AndroidFrameVisits(this, nativeModule);
+        if (this.visits.start(this.options.refreshRatePollingInterval) !== 'unsupported') {
+          return;
+        }
+        this.visits = undefined;
+        this.logWarn('Faro Core does not expose pause changes; using legacy Android frame monitoring');
+      }
+      this.unsubscribeFallback = observeDataCollection(() => {
+        if (this.nativeModule !== nativeModule || this.visits) {
+          return;
+        }
+        if (getDataCollectionPolicy()?.isEnabled === false) {
+          this.stopLegacyMonitoring(nativeModule);
+        } else if (this.pollingIntervalId === null) {
+          this.startNativeMonitoring(nativeModule);
+          this.startPolling();
+        }
+      });
       return;
     }
 
@@ -205,26 +221,14 @@ export class FrameMonitoringInstrumentation extends BaseInstrumentation {
     }
   }
 
-  /**
-   * Clean up resources when instrumentation is disabled.
-   */
-  unpatch(): void {
-    const nativeModule = this.nativeModule;
-    this.nativeModule = null;
-    this.initializedApi = undefined;
-    this.generation++;
-    if (this.visits) {
-      this.visits.stop();
-      this.visits = undefined;
+  private stopLegacyMonitoring(nativeModule: typeof NativeModules.FaroReactNativeModule | null): void {
+    if (this.pollingIntervalId === null) {
       return;
     }
-    // Stop polling
-    if (this.pollingIntervalId !== null) {
-      clearInterval(this.pollingIntervalId);
-      this.pollingIntervalId = null;
-    }
-
-    // Stop native monitoring
+    // A read from before an opt-out must not be sent after collection resumes.
+    this.generation++;
+    clearInterval(this.pollingIntervalId);
+    this.pollingIntervalId = null;
     if (nativeModule && typeof nativeModule.stopFrameMonitoring === 'function') {
       try {
         nativeModule.stopFrameMonitoring();
@@ -232,7 +236,23 @@ export class FrameMonitoringInstrumentation extends BaseInstrumentation {
         this.logError('Failed to stop native frame monitoring', error);
       }
     }
+  }
 
+  /**
+   * Clean up resources when instrumentation is disabled.
+   */
+  unpatch(): void {
+    const nativeModule = this.nativeModule;
+    this.nativeModule = null;
+    this.initializedApi = undefined;
+    this.unsubscribeFallback?.();
+    this.unsubscribeFallback = undefined;
+    if (this.visits) {
+      this.visits.stop();
+      this.visits = undefined;
+      return;
+    }
+    this.stopLegacyMonitoring(nativeModule);
     this.logDebug('Frame monitoring instrumentation stopped');
   }
 

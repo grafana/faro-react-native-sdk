@@ -21,6 +21,8 @@ jest.mock('react-native', () => ({
       stopFrameVisits: jest.fn(),
       getFrameVisitReports: jest.fn(),
       startFrameMonitoring: jest.fn(),
+      getFrameMetrics: jest.fn(),
+      stopFrameMonitoring: jest.fn(),
     },
   },
 }));
@@ -89,6 +91,10 @@ function healthyReport(visitId: string) {
   };
 }
 
+function coverageReports(transport: MockTransport) {
+  return transport.items.filter((item) => 'name' in item.payload && item.payload.name === 'faro.jank.coverage');
+}
+
 it('keeps separate visits for two route keys with the same display name', () => {
   start();
   navigate('Catalog', 'catalog-1');
@@ -107,10 +113,65 @@ it('sends the closed Details visit after Catalog becomes active', async () => {
   sdk.api.setView({ name: 'Catalog' });
   native.getFrameVisitReports.mockResolvedValueOnce([healthyReport(details)]);
   await jest.advanceTimersByTimeAsync(1000);
-  const reports = transport.items.filter(
-    (item) => 'name' in item.payload && item.payload.name === 'faro.jank.coverage'
-  );
-  expect(reports.map((item) => item.meta.view?.name)).toEqual(['Details', 'Details']);
+  expect(coverageReports(transport).map((item) => item.meta.view?.name)).toEqual(['Details', 'Details']);
+});
+
+it('keeps completed reports and the current visit when setSession only updates attributes', async () => {
+  const { sdk, transport } = start();
+  const catalog = currentVisit();
+  sdk.api.setView({ name: 'Details' });
+  const details = currentVisit();
+  const sessionId = sdk.api.getSession()?.id;
+  if (!sessionId) {
+    throw new Error('Expected a sampled session');
+  }
+  sdk.api.setSession({ id: sessionId, attributes: { plan: 'pro' } });
+  native.getFrameVisitReports.mockResolvedValueOnce([healthyReport(catalog)]);
+  await jest.advanceTimersByTimeAsync(1000);
+
+  expect(currentVisit()).toBe(details);
+  expect(native.stopFrameVisits).not.toHaveBeenCalled();
+  expect(coverageReports(transport).map((item) => [item.meta.view?.name, item.meta.session?.id])).toEqual([
+    ['Catalog', sessionId],
+    ['Catalog', sessionId],
+  ]);
+});
+
+it('discards the visit if session metadata stays missing', async () => {
+  const { sdk, transport } = start();
+  const first = currentVisit();
+  const missing = { session: undefined };
+  sdk.metas.add(missing);
+  await Promise.resolve();
+  expect(native.stopFrameVisits).toHaveBeenCalledTimes(1);
+
+  sdk.metas.remove(missing);
+  expect(currentVisit()).not.toBe(first);
+  native.getFrameVisitReports.mockResolvedValueOnce([healthyReport(first)]);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(coverageReports(transport)).toHaveLength(0);
+});
+
+it('discards the old visit when the session changes or its location permission changes', async () => {
+  const { sdk, transport } = start();
+  const initial = currentVisit();
+  sdk.api.setSession({ id: 'replacement' });
+  const replaced = currentVisit();
+  expect(replaced).not.toBe(initial);
+  sdk.api.setSession({ id: 'replacement', overrides: { geoLocationTrackingEnabled: false } });
+  const afterOptOut = currentVisit();
+  expect(afterOptOut).not.toBe(replaced);
+  native.getFrameVisitReports.mockResolvedValueOnce([
+    healthyReport(initial),
+    healthyReport(replaced),
+    healthyReport(afterOptOut),
+  ]);
+  await jest.advanceTimersByTimeAsync(1000);
+  const coverage = coverageReports(transport);
+  expect(coverage).toHaveLength(2);
+  for (const item of coverage) {
+    expect(item.meta.session).toMatchObject({ id: 'replacement', overrides: { geoLocationTrackingEnabled: false } });
+  }
 });
 
 it('invalidates in-flight reports across background and foreground', async () => {
@@ -133,14 +194,10 @@ it('invalidates in-flight reports across background and foreground', async () =>
   expect(after).not.toBe(before);
   finish([healthyReport(before)]);
   await jest.advanceTimersByTimeAsync(0);
-  expect(transport.items.some((item) => 'name' in item.payload && item.payload.name === 'faro.jank.coverage')).toBe(
-    false
-  );
+  expect(coverageReports(transport)).toHaveLength(0);
   native.getFrameVisitReports.mockResolvedValueOnce([healthyReport(after)]);
   await jest.advanceTimersByTimeAsync(1000);
-  expect(
-    transport.items.filter((item) => 'name' in item.payload && item.payload.name === 'faro.jank.coverage')
-  ).toHaveLength(2);
+  expect(coverageReports(transport)).toHaveLength(2);
 });
 
 it('resets the visit for a pause and resume between timer ticks', () => {
@@ -195,6 +252,76 @@ it.each(['startFrameVisits', 'setFrameVisit', 'getFrameVisitReports', 'stopFrame
     }
   }
 );
+
+function startWithPrivatePauseState() {
+  const transport = new MockTransport();
+  const sdk = initializeFaro(mockConfig({ isolate: true, transports: [transport], instrumentations: [] }));
+  jest.spyOn(sdk.transports, 'isPaused').mockReturnValue(false);
+  frame = new FrameMonitoringInstrumentation({ androidPerViewFrames: true, refreshRatePollingInterval: 1000 });
+  sdk.instrumentations.add(frame);
+  return transport;
+}
+
+it('sends legacy measurements when Core keeps its pause state private', async () => {
+  const transport = startWithPrivatePauseState();
+  native.getFrameMetrics.mockResolvedValueOnce({ slowFrames: 1, frozenFrames: 1, frozenDurationMs: 800 });
+
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(transport.items.map((item) => item.payload)).toMatchObject([
+    { type: 'app_frames_rate', values: { slow_frames: 1 } },
+    { type: 'app_frozen_frame', values: { frozen_frames: 1 } },
+  ]);
+  frame.unpatch();
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(native.startFrameVisits).not.toHaveBeenCalled();
+  expect(native.getFrameVisitReports).not.toHaveBeenCalled();
+  expect(native.startFrameMonitoring).toHaveBeenCalledTimes(1);
+  expect(native.getFrameMetrics).toHaveBeenCalledTimes(1);
+  expect(native.stopFrameMonitoring).toHaveBeenCalledTimes(1);
+});
+
+it('does not start the fallback until collection is enabled and drops reads across an opt-out', async () => {
+  const policy = await createDataCollectionPolicy();
+  await policy.disable();
+  setDataCollectionPolicy(policy);
+  const transport = startWithPrivatePauseState();
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(native.startFrameMonitoring).not.toHaveBeenCalled();
+  expect(native.getFrameMetrics).not.toHaveBeenCalled();
+
+  const metrics = { slowFrames: 2, frozenFrames: 1, frozenDurationMs: 820 };
+  let finishRead: ((value: typeof metrics) => void) | undefined;
+  native.getFrameMetrics.mockReturnValueOnce(
+    new Promise<typeof metrics>((resolve) => {
+      finishRead = resolve;
+    })
+  );
+  await policy.enable();
+  await jest.advanceTimersByTimeAsync(1000);
+  await policy.disable();
+  await policy.enable();
+  finishRead?.(metrics);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(transport.items).toHaveLength(0);
+  expect(native.stopFrameMonitoring).toHaveBeenCalledTimes(1);
+  native.getFrameMetrics.mockResolvedValueOnce(metrics);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(transport.items).toHaveLength(2);
+});
+
+it('ignores a late policy notification after the fallback is removed', async () => {
+  const policy = await createDataCollectionPolicy();
+  const subscribe = jest.spyOn(policy, 'subscribe');
+  setDataCollectionPolicy(policy);
+  startWithPrivatePauseState();
+  const notify = subscribe.mock.calls.at(-1)?.[0];
+  expect(notify).toBeDefined();
+  frame.unpatch();
+  notify?.(true);
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(native.startFrameMonitoring).toHaveBeenCalledTimes(1);
+  expect(native.getFrameMetrics).not.toHaveBeenCalled();
+});
 
 it('does not switch to legacy measurements when the native observer declines a visit', async () => {
   await native.startFrameVisits.withImplementation(

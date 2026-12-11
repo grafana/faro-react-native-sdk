@@ -3,6 +3,8 @@ package com.grafana.faro.reactnative
 import android.app.Activity
 import android.content.Context
 import android.os.Looper
+import android.os.SystemClock
+import android.view.FrameMetrics
 import android.view.ViewTreeObserver
 import com.facebook.react.bridge.ReactApplicationContext
 import java.lang.reflect.Modifier
@@ -16,8 +18,10 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
+import org.robolectric.shadows.FrameMetricsBuilder
 import org.robolectric.util.ReflectionHelpers
 
 @Suppress("DEPRECATION")
@@ -34,6 +38,41 @@ class AndroidFrameVisitsTest {
             base
         }
         return type.getConstructor(Context::class.java).newInstance(RuntimeEnvironment.getApplication())
+    }
+
+    private fun hardwareActivity() = Robolectric.buildActivity(Activity::class.java).setup().also {
+        // Robolectric can deliver synthetic FrameMetrics, but its decor defaults to software rendering.
+        val attachInfo = ReflectionHelpers.getField<Any>(it.get().window.decorView, "mAttachInfo")
+        ReflectionHelpers.setField(attachInfo, "mHardwareAccelerated", true)
+    }
+
+    private fun withSurface(test: (ReactApplicationContext, ActivityController<Activity>) -> Unit) {
+        val context = context()
+        val activity = hardwareActivity()
+        try {
+            context.onHostResume(activity.get())
+            assertTrue(AndroidFrameVisits.start(context, "owner"))
+            shadowOf(Looper.getMainLooper()).idle()
+            activity.windowFocusChanged(true)
+            test(context, activity)
+        } finally {
+            AndroidFrameVisits.stop(context)
+            shadowOf(Looper.getMainLooper()).idle()
+            activity.pause().stop().destroy()
+        }
+    }
+
+    private fun visitWithFrame(context: ReactApplicationContext, activity: Activity, visit: String): FrameMetrics {
+        assertTrue(AndroidFrameVisits.visit(context, "owner", visit))
+        val start = System.nanoTime()
+        SystemClock.sleep(1)
+        val frame = FrameMetricsBuilder()
+            .setMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP, start)
+            .setMetric(FrameMetrics.VSYNC_TIMESTAMP, start)
+            .setMetric(FrameMetrics.ANIMATION_DURATION, 1)
+            .build()
+        shadowOf(activity.window).reportOnFrameMetricsAvailable(frame)
+        return frame
     }
 
     @Test fun staleRuntimeAndProducerCannotChangeOrStopTheReplacement() {
@@ -68,39 +107,85 @@ class AndroidFrameVisitsTest {
     }
 
     @Test @Config(sdk = [35])
-    fun focusCallbackRetainedByAnOldWindowCannotDiscardAReplacementWindow() {
-        val context = context()
-        val a = Robolectric.buildActivity(Activity::class.java).setup()
-        val b = Robolectric.buildActivity(Activity::class.java).setup()
+    fun focusCallbackRetainedByAnOldWindowCannotDiscardAReplacementWindow() = withSurface { context, a ->
+        val b = hardwareActivity()
         try {
-            context.onHostResume(a.get())
-            AndroidFrameVisits.start(context, "owner")
-            shadowOf(Looper.getMainLooper()).idle()
             val source = ReflectionHelpers.getStaticField<Any>(AndroidFrameVisits::class.java, "source")
             fun focus() = ReflectionHelpers.getField<ViewTreeObserver.OnWindowFocusChangeListener>(source, "focusListener")
             val stale = focus()
+            visitWithFrame(context, a.get(), "Catalog")
+            visitWithFrame(context, a.get(), "first tail")
             context.onHostPause()
             context.onHostResume(b.get())
-            val current = focus()
-            assertNotSame(stale, current)
-            // Robolectric has no hardware renderer. Insert a completed window at its listener seam.
-            fun pending() = FrameVisitWindows().apply {
-                visit("captured", 0, 0)
-                frame(1, 2, 0, true, 3, 0)
-                visit("next", 10, 0)
-                frame(11, 2, 0, true, 13, 0)
-            }
-            ReflectionHelpers.setField(source, "windows", pending())
+            b.windowFocusChanged(true)
+            assertNotSame(stale, focus())
+            visitWithFrame(context, b.get(), "Details")
             stale.onWindowFocusChanged(false)
-            assertEquals("captured", AndroidFrameVisits.drain(context, "owner").single().visitId)
-            ReflectionHelpers.setField(source, "windows", pending())
-            current.onWindowFocusChanged(false)
+            visitWithFrame(context, b.get(), "second tail")
+            b.windowFocusChanged(false)
+            assertEquals(listOf("Catalog", "Details"), AndroidFrameVisits.drain(context, "owner").map { it.visitId })
             assertTrue(AndroidFrameVisits.drain(context, "owner").isEmpty())
         } finally {
-            AndroidFrameVisits.stop(context)
-            shadowOf(Looper.getMainLooper()).idle()
-            a.pause().stop().destroy()
             b.pause().stop().destroy()
+        }
+    }
+
+    @Test @Config(sdk = [35])
+    fun focusLossKeepsOnlyReportsVerifiedBeforeTheListenerWasRemoved() = withSurface { context, activity ->
+        visitWithFrame(context, activity.get(), "Catalog")
+        visitWithFrame(context, activity.get(), "Details")
+        assertTrue(AndroidFrameVisits.visit(context, "owner", "Cart"))
+        activity.windowFocusChanged(false)
+        // Details is closed, but no UI frame from Cart had confirmed it before focus was lost.
+        visitWithFrame(context, activity.get(), "Cart")
+        assertEquals(listOf("Catalog"), AndroidFrameVisits.drain(context, "owner").map { it.visitId })
+        assertTrue(AndroidFrameVisits.drain(context, "owner").isEmpty())
+    }
+
+    @Test @Config(sdk = [35])
+    fun activeAndDetachedRegistrationsShareOneBoundInCaptureOrder() = withSurface { context, activity ->
+        repeat(2) { registration ->
+            repeat(40) { visitWithFrame(context, activity.get(), "visit${registration * 40 + it}") }
+            visitWithFrame(context, activity.get(), "tail")
+            if (registration == 0) {
+                activity.windowFocusChanged(false)
+                activity.windowFocusChanged(true)
+            }
+        }
+        assertEquals((16 until 80).map { "visit$it" }, AndroidFrameVisits.drain(context, "owner").map { it.visitId })
+        activity.windowFocusChanged(false)
+        assertTrue(AndroidFrameVisits.drain(context, "owner").isEmpty())
+    }
+
+    @Test @Config(sdk = [35])
+    fun failedRegistrationDoesNotInvalidateEarlierVerifiedReports() = withSurface { context, activity ->
+        visitWithFrame(context, activity.get(), "verified")
+        visitWithFrame(context, activity.get(), "tail")
+        activity.windowFocusChanged(false)
+        activity.windowFocusChanged(true)
+        visitWithFrame(context, activity.get(), "bad stream")
+        val duplicate = visitWithFrame(context, activity.get(), "bad tail")
+        shadowOf(activity.get().window).reportOnFrameMetricsAvailable(duplicate)
+        assertTrue(AndroidFrameVisits.visit(context, "owner", "recovered"))
+        shadowOf(Looper.getMainLooper()).idle()
+        visitWithFrame(context, activity.get(), "recovered")
+        visitWithFrame(context, activity.get(), "next")
+        assertEquals(listOf("verified", "recovered"), AndroidFrameVisits.drain(context, "owner").map { it.visitId })
+    }
+
+    @Test @Config(sdk = [35])
+    fun retainedReportsDoNotSurviveStopOrProducerReplacement() = withSurface { context, activity ->
+        for (stop in listOf(true, false)) {
+            activity.windowFocusChanged(true)
+            visitWithFrame(context, activity.get(), "private")
+            visitWithFrame(context, activity.get(), "tail")
+            activity.windowFocusChanged(false)
+            if (stop) assertTrue(AndroidFrameVisits.stop(context, "owner"))
+            val next = if (stop) "owner" else "replacement"
+            assertTrue(AndroidFrameVisits.start(context, next))
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(AndroidFrameVisits.drain(context, "owner").isEmpty())
+            assertTrue(AndroidFrameVisits.drain(context, next).isEmpty())
         }
     }
 }

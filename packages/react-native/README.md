@@ -1305,23 +1305,24 @@ initializeFaro({
 
 **Per-visit Android frames.** To count individual frames for each screen, enable
 `refreshRateVitals: true` and set `frameMonitoringOptions: { androidPerViewFrames: true }`.
-Rebuild the Android app to include the native observer. Until then, a JavaScript-only
-update keeps the existing slow and frozen frame measurements instead of reporting
-per-visit counts. The observer requires a focused, hardware-accelerated activity
-window on Android API 26 or later, a sampled Faro session and a named view.
+Rebuild the Android app to include the native observer. If the installed app lacks
+the observer or Faro Core keeps its pause state private, the SDK keeps sending
+the existing slow and frozen frame measurements instead. The observer requires a
+focused, hardware-accelerated activity window on Android API 26 or later, a sampled
+Faro session and a named view.
 The built-in React Navigation handler distinguishes
 separate visits to routes with the same name. A visit changes when the handler
 runs. If the new screen starts drawing before that callback, frames that finish
-before the callback still belong to the previous visit. This mode requires a Faro
-core whose transport exposes changes to `config.paused`, including 2.15.0.
+before the callback still belong to the previous visit.
 
 Each complete window reports the count of frames above 16 ms through 700 ms,
 and the count above 700 ms. Positive counts use `app.jank`. An observed zero uses
 `faro.jank.coverage`. Tracking targets 30 seconds and can report a shorter
 visit after navigation. Both events keep the screen and session from capture.
 A slow frame crossing a screen switch leaves the affected visits without counts.
-Backgrounding discards the unverified tail and foregrounding starts a fresh window.
-The Android option uses these events in place of the two legacy measurements.
+If a dialog takes focus, the unfinished window is dropped and the SDK keeps up to
+64 completed reports for the next poll. Backgrounding clears the buffer; returning
+to the app starts a fresh window.
 
 #### Performance Best Practices
 

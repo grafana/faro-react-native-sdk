@@ -34,7 +34,7 @@ internal data class FrameVisitReport(
 }
 
 /** One uninterrupted Android window listener. All calls are serialized by its owner. */
-internal class FrameVisitWindows {
+internal class FrameVisitWindows(private val retainedReports: ArrayDeque<FrameVisitReport> = ArrayDeque()) {
     private class Window(val visit: String, val visitStart: Long, val start: Long) {
         var end = Long.MAX_VALUE
         var endMs = 0L
@@ -161,7 +161,10 @@ internal class FrameVisitWindows {
             while (windows.isNotEmpty() && windows.first.end <= start && windows.first.confirmAfter <= start) {
                 val w = windows.removeFirst()
                 if (w.reliable && w.total > 0) {
-                    if (reports.size == MAX_WINDOWS) reports.removeFirst()
+                    // A broken registration invalidates only its own reports, but both queues share one bound.
+                    if (retainedReports.size + reports.size == MAX_WINDOWS) {
+                        (if (retainedReports.isEmpty()) reports else retainedReports).removeFirst()
+                    }
                     reports.addLast(FrameVisitReport(w.visit, w.endMs, w.end - w.start, w.total, w.slow, w.frozen))
                 }
             }

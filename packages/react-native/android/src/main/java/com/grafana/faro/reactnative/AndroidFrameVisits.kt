@@ -12,6 +12,7 @@ import androidx.annotation.RequiresApi
 import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.common.LifecycleState
+import java.util.ArrayDeque
 
 /** Only the current RN runtime and instrumentation may change or drain the listener. */
 internal object AndroidFrameVisits {
@@ -65,6 +66,7 @@ internal object AndroidFrameVisits {
         private var listener: Window.OnFrameMetricsAvailableListener? = null
         private var requestedVisit: String? = null
         private var windows: FrameVisitWindows? = null
+        private val retainedReports = ArrayDeque<FrameVisitReport>()
 
         fun start() {
             main.post {
@@ -93,12 +95,20 @@ internal object AndroidFrameVisits {
         }
 
         @Synchronized
-        fun drain(): List<FrameVisitReport> = windows?.drain().orEmpty()
+        fun drain(): List<FrameVisitReport> {
+            collectVerified()
+            return retainedReports.toList().also { retainedReports.clear() }
+        }
+
+        private fun collectVerified() {
+            windows?.let { retainedReports.addAll(it.drain()) }
+        }
 
         fun close() {
             synchronized(this) {
                 closed = true
                 windows = null
+                retainedReports.clear()
                 requestedVisit = null
             }
             main.post {
@@ -161,7 +171,7 @@ internal object AndroidFrameVisits {
                 return
             }
             if (listener != null || !observed.decorView.isHardwareAccelerated) return
-            val stream = FrameVisitWindows()
+            val stream = FrameVisitWindows(retainedReports)
             val callback = Window.OnFrameMetricsAvailableListener { reportedWindow, frame, lost ->
                 synchronized(this) {
                     if (closed || windows !== stream || reportedWindow !== observed) return@OnFrameMetricsAvailableListener
@@ -197,7 +207,10 @@ internal object AndroidFrameVisits {
         }
 
         private fun detachFrames() {
-            synchronized(this) { windows = null }
+            synchronized(this) {
+                collectVerified()
+                windows = null
+            }
             val previous = listener ?: return
             listener = null
             try {
