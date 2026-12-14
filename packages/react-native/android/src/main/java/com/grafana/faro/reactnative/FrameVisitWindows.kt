@@ -28,7 +28,7 @@ internal class FrameRange {
 
 internal data class FrameVisitReport(
     val visitId: String, val endMs: Long, val periodNs: Long, val total: Int,
-    val slow: FrameRange, val frozen: FrameRange,
+    val slow: FrameRange, val frozen: FrameRange, val ownershipEndNs: Long,
 ) {
     val id: String = UUID.randomUUID().toString()
 }
@@ -108,16 +108,20 @@ internal class FrameVisitWindows(private val retainedReports: ArrayDeque<FrameVi
     }
 
     fun frame(start: Long, duration: Long, dropped: Int, hasUiWork: Boolean, now: Long, wallMs: Long) {
-        if (failed) return
+        if (failed && reports.isEmpty()) return
         val end = start + duration
-        if (start < 0 || duration <= 0 || dropped < 0 || end < start || end > now ||
+        val validTiming = start >= 0 && duration > 0 && end >= start && end <= now
+        if (failed || !validTiming || dropped < 0 ||
             end < lastEnd || (end == lastEnd && start <= lastStart) ||
             (hasUiWork && start <= lastUiStart)
         ) {
             failed = true
             windows.clear()
             cuts.clear()
-            reports.clear()
+            // Even after failure, another late callback can affect a report awaiting drain.
+            // Keep visits whose ownership ended before the frame; unknown loss has no lower bound.
+            val safeThrough = if (validTiming && dropped == 0) start else -1L
+            while (reports.isNotEmpty() && reports.last.ownershipEndNs > safeThrough) reports.removeLast()
             active = null
             return
         }
@@ -161,11 +165,13 @@ internal class FrameVisitWindows(private val retainedReports: ArrayDeque<FrameVi
             while (windows.isNotEmpty() && windows.first.end <= start && windows.first.confirmAfter <= start) {
                 val w = windows.removeFirst()
                 if (w.reliable && w.total > 0) {
-                    // A broken registration invalidates only its own reports, but both queues share one bound.
+                    // Both queues share one bound; reports kept across a detach are older.
                     if (retainedReports.size + reports.size == MAX_WINDOWS) {
                         (if (retainedReports.isEmpty()) reports else retainedReports).removeFirst()
                     }
-                    reports.addLast(FrameVisitReport(w.visit, w.endMs, w.end - w.start, w.total, w.slow, w.frozen))
+                    reports.addLast(FrameVisitReport(
+                        w.visit, w.endMs, w.end - w.start, w.total, w.slow, w.frozen, maxOf(w.end, w.confirmAfter),
+                    ))
                 }
             }
         }

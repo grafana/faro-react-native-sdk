@@ -100,7 +100,7 @@ export class FrameMonitoringInstrumentation extends BaseInstrumentation {
     this.initializedApi = this.api;
 
     if (Platform.OS === 'android' && this.options.androidPerViewFrames) {
-      if (AndroidFrameVisits.isSupported(nativeModule)) {
+      if (Platform.Version >= 26 && AndroidFrameVisits.isSupported(nativeModule)) {
         this.visits = new AndroidFrameVisits(this, nativeModule);
         if (this.visits.start(this.options.refreshRatePollingInterval) !== 'unsupported') {
           return;

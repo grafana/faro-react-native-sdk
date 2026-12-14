@@ -132,6 +132,65 @@ class FrameVisitWindowsTest {
         assertTrue(stream.drain().isEmpty())
     }
 
+    @Test fun lateFrameKeepsOnlyReportsConfirmedBeforeItStarted() {
+        visit("earlier", 0)
+        frame(ms, 18 * ms)
+        visit("affected", 30 * ms)
+        frame(35 * ms)
+        visit("unfinished", 60 * ms)
+        frame(65 * ms)
+        // "affected" was queued as a healthy visit, but this late slow frame belongs to it.
+        stream.frame(40 * ms, 18 * ms, 0, true, 80 * ms, epoch + 80)
+        frame(90 * ms)
+        val report = stream.drain().single()
+        assertEquals("earlier", report.visitId)
+        assertEquals(1, report.slow.count)
+        assertTrue(stream.failed)
+        assertTrue(stream.drain().isEmpty())
+    }
+
+    @Test fun unboundedTimingOrLossCannotProveQueuedReports() {
+        for ((duration, dropped) in listOf(0L to 0, ms to 1)) {
+            val t = FrameVisitWindows()
+            t.visit("queued", 0, epoch)
+            t.frame(ms, ms, 0, true, 2 * ms, epoch + 2)
+            t.visit("tail", 10 * ms, epoch + 10)
+            t.frame(15 * ms, ms, 0, true, 16 * ms, epoch + 16)
+            t.frame(15 * ms, duration, dropped, true, 20 * ms, epoch + 20)
+            assertTrue(t.failed)
+            assertTrue(t.drain().isEmpty())
+        }
+    }
+
+    @Test fun lateFrameAfterTheScreenSwitchDoesNotInvalidateThePreviousVisit() {
+        for (lateStart in listOf(35L, 40L)) {
+            val t = FrameVisitWindows()
+            t.visit("outgoing", 0, epoch)
+            t.frame(ms, 18 * ms, 0, true, 19 * ms, epoch + 19)
+            t.visit(null, 30 * ms, epoch + 30)
+            t.visit("next", 40 * ms, epoch + 40)
+            t.frame(70 * ms, ms, 0, true, 71 * ms, epoch + 71)
+            t.frame(lateStart * ms, 18 * ms, 0, true, 80 * ms, epoch + 80)
+            assertTrue(t.failed)
+            val expected = if (lateStart == 40L) listOf("outgoing") else emptyList()
+            assertEquals(expected, t.drain().map { it.visitId })
+        }
+    }
+
+    @Test fun aSecondLateCallbackCanInvalidateAnUndrainedReport() {
+        visit("first", 0)
+        frame(ms)
+        visit("next", 30 * ms)
+        frame(35 * ms)
+        visit("tail", 60 * ms)
+        frame(65 * ms)
+        stream.frame(40 * ms, 18 * ms, 0, true, 80 * ms, epoch + 80)
+        assertTrue(stream.failed)
+        // The second late callback belongs to "first", which would otherwise report zero.
+        stream.frame(5 * ms, 18 * ms, 0, true, 81 * ms, epoch + 81)
+        assertTrue(stream.drain().isEmpty())
+    }
+
     @Test fun rendererAndConsumerBacklogsStayBoundedWithoutMergingVisits() {
         repeat(160) { n ->
             visit("visit$n", n * 10 * ms)

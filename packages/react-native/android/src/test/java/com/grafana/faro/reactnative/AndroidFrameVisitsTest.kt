@@ -158,19 +158,20 @@ class AndroidFrameVisitsTest {
     }
 
     @Test @Config(sdk = [35])
-    fun failedRegistrationDoesNotInvalidateEarlierVerifiedReports() = withSurface { context, activity ->
+    fun duplicateCallbackKeepsVerifiedReportsAcrossReregistration() = withSurface { context, activity ->
         visitWithFrame(context, activity.get(), "verified")
         visitWithFrame(context, activity.get(), "tail")
         activity.windowFocusChanged(false)
         activity.windowFocusChanged(true)
-        visitWithFrame(context, activity.get(), "bad stream")
-        val duplicate = visitWithFrame(context, activity.get(), "bad tail")
+        visitWithFrame(context, activity.get(), "before duplicate")
+        val duplicate = visitWithFrame(context, activity.get(), "unfinished tail")
         shadowOf(activity.get().window).reportOnFrameMetricsAvailable(duplicate)
         assertTrue(AndroidFrameVisits.visit(context, "owner", "recovered"))
         shadowOf(Looper.getMainLooper()).idle()
         visitWithFrame(context, activity.get(), "recovered")
         visitWithFrame(context, activity.get(), "next")
-        assertEquals(listOf("verified", "recovered"), AndroidFrameVisits.drain(context, "owner").map { it.visitId })
+        assertEquals(listOf("verified", "before duplicate", "recovered"), AndroidFrameVisits.drain(context, "owner").map { it.visitId })
+        assertTrue(AndroidFrameVisits.drain(context, "owner").isEmpty())
     }
 
     @Test @Config(sdk = [35])

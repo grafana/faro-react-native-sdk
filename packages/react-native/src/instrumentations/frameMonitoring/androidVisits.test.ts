@@ -1,5 +1,5 @@
 import type { NavigationState } from '@react-navigation/native';
-import { AppState, NativeModules } from 'react-native';
+import { AppState, NativeModules, Platform } from 'react-native';
 
 import { initializeFaro } from '@grafana/faro-core';
 import { mockConfig, MockTransport } from '@grafana/faro-test-utils';
@@ -12,7 +12,7 @@ import { VolatileSessionsManager } from '../session/sessionManager/VolatileSessi
 import { FrameMonitoringInstrumentation } from './instrumentation';
 
 jest.mock('react-native', () => ({
-  Platform: { OS: 'android' },
+  Platform: { OS: 'android', Version: 35 },
   AppState: { currentState: 'active', addEventListener: jest.fn(() => ({ remove: jest.fn() })) },
   NativeModules: {
     FaroReactNativeModule: {
@@ -31,7 +31,7 @@ const native = NativeModules['FaroReactNativeModule'];
 let frame: FrameMonitoringInstrumentation;
 let session: SessionInstrumentation;
 
-function start() {
+function start(initialView: string | null = 'Catalog') {
   frame = new FrameMonitoringInstrumentation({ androidPerViewFrames: true, refreshRatePollingInterval: 1000 });
   const transport = new MockTransport();
   session = new SessionInstrumentation();
@@ -43,7 +43,9 @@ function start() {
       sessionTracking: { enabled: true, persistent: false },
     })
   );
-  sdk.api.setView({ name: 'Catalog' });
+  if (initialView !== null) {
+    sdk.api.setView({ name: initialView });
+  }
   return { sdk, transport };
 }
 
@@ -51,6 +53,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   jest.useFakeTimers();
   AppState.currentState = 'active';
+  native.startFrameVisits.mockImplementation(() => Number(Platform.Version) >= 26);
   native.getFrameVisitReports.mockResolvedValue([]);
 });
 afterEach(() => {
@@ -323,7 +326,42 @@ it('ignores a late policy notification after the fallback is removed', async () 
   expect(native.getFrameMetrics).not.toHaveBeenCalled();
 });
 
-it('does not switch to legacy measurements when the native observer declines a visit', async () => {
+it.each([21, 24, 25])('keeps legacy measurements on Android API %i with per-visit tracking enabled', async (api) => {
+  const version = jest.replaceProperty(Platform, 'Version', api);
+  try {
+    const { transport } = start();
+    native.getFrameMetrics.mockResolvedValueOnce({ slowFrames: 2, frozenFrames: 1, frozenDurationMs: 800 });
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(transport.items.filter((item) => item.type === 'measurement').map((item) => item.payload)).toMatchObject([
+      { type: 'app_frames_rate', values: { slow_frames: 2 } },
+      { type: 'app_frozen_frame', values: { frozen_frames: 1 } },
+    ]);
+    expect(native.startFrameVisits).not.toHaveBeenCalled();
+    expect(native.startFrameMonitoring).toHaveBeenCalledTimes(1);
+    frame.unpatch();
+    expect(native.stopFrameMonitoring).toHaveBeenCalledTimes(1);
+  } finally {
+    version.restore();
+  }
+});
+
+it('waits for a named view on API 26 without starting the legacy monitor', async () => {
+  const version = jest.replaceProperty(Platform, 'Version', 26);
+  try {
+    const { sdk } = start(null);
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(native.startFrameVisits).not.toHaveBeenCalled();
+    sdk.api.setView({ name: 'Details' });
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(native.startFrameVisits).toHaveBeenCalledTimes(1);
+    expect(native.getFrameVisitReports).toHaveBeenCalledTimes(1);
+    expect(native.startFrameMonitoring).not.toHaveBeenCalled();
+  } finally {
+    version.restore();
+  }
+});
+
+it('does not mix in legacy data if a supported Android observer unexpectedly declines a visit', async () => {
   await native.startFrameVisits.withImplementation(
     () => false,
     async () => {
