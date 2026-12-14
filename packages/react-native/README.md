@@ -1267,7 +1267,7 @@ The SDK automatically tracks app startup time from process start to Faro initial
 
 #### Frame Monitoring (Slow & Frozen Frames)
 
-Enable with `refreshRateVitals: true`. Uses native frame callbacks
+Enable with `refreshRateVitals: true`. The default reporter uses native frame callbacks
 (`CADisplayLink` on iOS, `Choreographer` on Android).
 
 **Defaults** (override via `frameMonitoringOptions`):
@@ -1302,6 +1302,39 @@ initializeFaro({
   },
 });
 ```
+
+**Per-visit Android frames.** To count individual frames for each screen, enable
+`refreshRateVitals: true` and set `frameMonitoringOptions: { androidPerViewFrames: true }`.
+Rebuild the Android app to include the native observer. On API 26 and later,
+per-visit events replace `app_frames_rate` and `app_frozen_frame`. Update alerts
+that use those measurements before opting in. Per-visit counts use fixed thresholds
+of 16 ms and 700 ms, regardless of `targetFps` and `frozenFrameThresholdMs`.
+
+On Android API 25 and earlier, the SDK keeps sending the existing slow and
+frozen frame measurements. It also falls
+back to those measurements if the installed app lacks the observer or Faro Core
+keeps its pause state private (as in 2.8.2 and 2.9.0).
+Per-visit reporting was verified with Core 2.10.0 and 2.15.0. On Android API 26
+or later, the SDK can start listening as soon as a sampled session has a focused,
+hardware-accelerated activity window. Counting starts only when a view has a name.
+The built-in React Navigation handler distinguishes
+separate visits to routes with the same name. A visit changes when the handler
+runs. If the new screen starts drawing before that callback, frames that finish
+before the callback still belong to the previous visit.
+
+Each complete window reports the count of frames above 16 ms through 700 ms,
+and the count above 700 ms. Positive counts use `app.jank`. An observed zero uses
+`faro.jank.coverage`. Tracking targets 30 seconds and can report a shorter
+visit after navigation. Both events keep the screen and session from capture.
+
+Android can miss a draw already in progress when the listener attaches. If the
+first visit starts before the listener has observed a complete UI frame, the SDK
+skips that window rather than reporting zero. The next full window can still
+report counts, even on the same screen. The same rule applies after focus returns.
+A slow frame crossing a screen switch leaves the affected visits without counts.
+If a dialog takes focus, the SDK drops any windows it hasn't verified and keeps up to
+64 verified reports for the next poll. Backgrounding clears the buffer; returning
+to the app starts a fresh window.
 
 #### Performance Best Practices
 
