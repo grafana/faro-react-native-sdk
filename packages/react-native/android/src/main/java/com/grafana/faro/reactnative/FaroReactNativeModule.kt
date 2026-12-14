@@ -70,10 +70,42 @@ class FaroReactNativeModule(reactContext: ReactApplicationContext) :
     }
 
     override fun invalidate() {
+        AndroidFrameVisits.stop(reactApplicationContext)
         performanceExecutor.shutdown()
         FaroSessionProcess.releasePersistence(sessionPersistenceOwner)
         FaroDynamicDeviceState.detach(dynamicDeviceStateOwner)
         super.invalidate()
+    }
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun startFrameVisits(owner: String): Boolean = AndroidFrameVisits.start(reactApplicationContext, owner)
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun setFrameVisit(owner: String, visitId: String?): Boolean =
+        AndroidFrameVisits.visit(reactApplicationContext, owner, visitId)
+
+    @ReactMethod(isBlockingSynchronousMethod = true)
+    fun stopFrameVisits(owner: String): Boolean = AndroidFrameVisits.stop(reactApplicationContext, owner)
+
+    @ReactMethod
+    fun getFrameVisitReports(owner: String, promise: Promise) {
+        val result = Arguments.createArray()
+        for (report in AndroidFrameVisits.drain(reactApplicationContext, owner)) {
+            result.pushMap(Arguments.createMap().apply {
+                putString("visitId", report.visitId)
+                putString("windowId", report.id)
+                putDouble("endMs", report.endMs.toDouble())
+                putDouble("periodNs", report.periodNs.toDouble())
+                putInt("totalFrames", report.total)
+                putInt("slowCount", report.slow.count)
+                putDouble("slowDelayNs", report.slow.delay.toDouble())
+                putDouble("slowMaxNs", report.slow.maximum.toDouble())
+                putInt("frozenCount", report.frozen.count)
+                putDouble("frozenDelayNs", report.frozen.delay.toDouble())
+                putDouble("frozenMaxNs", report.frozen.maximum.toDouble())
+            })
+        }
+        promise.resolve(result)
     }
 
     /**

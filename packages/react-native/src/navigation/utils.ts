@@ -4,6 +4,8 @@ import { faro } from '@grafana/faro-core';
 
 import { setCurrentScreen } from '../metas/screen';
 
+import { frameVisitBoundaries } from './frameVisitBoundary';
+
 export const EVENT_NAVIGATION = 'navigation';
 
 /**
@@ -50,12 +52,14 @@ export function onNavigationStateChange(state: NavigationState | undefined): voi
   const currentRoute = getCurrentRoute(state);
   const screenName = getRouteName(currentRoute);
 
-  if (screenName) {
-    // Update the screen meta
-    setCurrentScreen(screenName);
-
-    // Update the view meta which will trigger VIEW_CHANGED event
-    faro.api?.setView({ name: screenName });
+  if (screenName && currentRoute) {
+    const finishVisitChange = frameVisitBoundaries.get(faro.api)?.(currentRoute.key);
+    try {
+      setCurrentScreen(screenName);
+      faro.api?.setView({ name: screenName });
+    } finally {
+      finishVisitChange?.();
+    }
 
     // Optionally push additional attributes if route has params
     if (currentRoute?.params) {
