@@ -18,6 +18,59 @@ class FrameVisitWindowsTest {
         stream.frame(at, duration, lost, ui, now, epoch + now / ms)
     }
 
+    @Test fun lateAttachmentDiscardsOnlyTheUnverifiedFirstPeriod() {
+        stream.attach("Landing", 0, epoch)
+        frame(ms)
+        frame(period + ms, 18 * ms)
+        frame(2 * period + ms)
+        val report = stream.drain().single()
+        assertEquals("Landing", report.visitId)
+        assertEquals(1, report.total)
+        assertEquals(1, report.slow.count)
+        assertEquals(epoch + 60_000, report.endMs)
+        assertEquals(period, report.periodNs)
+    }
+
+    @Test fun visitChangeBeforeFirstUiSampleCannotClearTheBlindInterval() {
+        // A draw that began before registration can be absent from this stream.
+        // A render-only callback can't prove that the UI submission completed.
+        stream.attach("Landing", 0, epoch)
+        frame(ms, ui = false)
+        visit("Details", 3 * ms)
+        frame(10 * ms)
+        visit("Catalog", 20 * ms)
+        frame(21 * ms)
+        visit("Next", 30 * ms)
+        frame(31 * ms)
+        assertEquals(listOf("Catalog"), stream.drain().map { it.visitId })
+    }
+
+    @Test fun visitStartedAfterAttachmentButBeforeFirstUiFrameIsNotVerified() {
+        stream.attach(null, 5 * ms, epoch)
+        frame(ms, 5 * ms) // Draw already in progress at attachment.
+        visit("Landing", 7 * ms)
+        frame(8 * ms)
+        visit("Catalog", 20 * ms)
+        frame(21 * ms)
+        visit("Next", 30 * ms)
+        frame(31 * ms)
+        assertEquals(listOf("Catalog"), stream.drain().map { it.visitId })
+    }
+
+    @Test fun uiFrameDeliveredLateDoesNotInvalidateAVisitStartedAfterItsEnd() {
+        stream.attach(null, 0, epoch)
+        visit("Landing", 5 * ms)
+        stream.frame(ms, ms, 0, true, 6 * ms, epoch + 6)
+        frame(7 * ms, 104 * ms)
+        visit("Catalog", 150 * ms)
+        frame(155 * ms)
+        val report = stream.drain().single()
+        assertEquals("Landing", report.visitId)
+        assertEquals(1, report.total)
+        assertEquals(1, report.slow.count)
+        assertEquals(104 * ms, report.slow.maximum)
+    }
+
     @Test fun delayedReportsKeepDistinctVisitIdsAndEndTimes() {
         visit("catalog1", 0)
         frame(ms)

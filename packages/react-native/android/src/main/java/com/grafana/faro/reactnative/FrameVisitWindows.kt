@@ -60,8 +60,15 @@ internal class FrameVisitWindows(private val retainedReports: ArrayDeque<FrameVi
     private var lastStart = -1L
     private var lastEnd = -1L
     private var lastUiStart = -1L
+    private var awaitingUiSince: Long? = null
     var failed = false
         private set
+
+    fun attach(ongoingVisit: String?, now: Long, wallMs: Long) {
+        // Android need not replay a draw already in flight at registration.
+        awaitingUiSince = now
+        visit(ongoingVisit, now, wallMs)
+    }
 
     fun visit(id: String?, now: Long, wallMs: Long) {
         if (failed || active?.visit == id) return
@@ -158,6 +165,12 @@ internal class FrameVisitWindows(private val retainedReports: ArrayDeque<FrameVi
             }
         }
         if (hasUiWork) {
+            // A route can change before the first UI sample arrives. Skip every
+            // period that began before this listener saw a complete UI frame.
+            awaitingUiSince?.let { registered ->
+                for (w in windows) if (w.start < end) w.reliable = false
+                if (start >= registered) awaitingUiSince = null
+            }
             // A RenderThread-only frame may overtake a stalled UI frame that started on the old
             // route. A later UI frame proves both the old UI submission and renderer advanced.
             lastUiStart = start

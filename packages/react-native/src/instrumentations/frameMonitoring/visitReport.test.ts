@@ -5,7 +5,7 @@ import { SessionInstrumentation } from '../session';
 import { MAX_SESSION_PERSISTENCE_TIME } from '../session/sessionManager/sessionConstants';
 import { VolatileSessionsManager } from '../session/sessionManager/VolatileSessionManager';
 
-import { captureFrameOwner, type NativeVisitReport, sendFrameReport } from './visitReport';
+import { captureFrameTarget, type NativeVisitReport, sendFrameReport } from './visitReport';
 
 const report: NativeVisitReport = {
   visitId: 'visit-details',
@@ -53,8 +53,8 @@ describe('delayed Android frame reports', () => {
     );
     sdk.api.setView({ name: 'Details' });
     sdk.api.setPage({ url: 'screen://Details', attributes: { activeTab: 'summary' } });
-    const owner = captureFrameOwner(sdk.metas, sdk.transports);
-    if (!owner) {
+    const owner = captureFrameTarget(sdk.metas, sdk.transports);
+    if (!owner || owner === 'waitingForView') {
       throw new Error('Missing sampled frame owner');
     }
     sdk.api.setView({ name: 'Catalog' });
@@ -126,7 +126,7 @@ describe('delayed Android frame reports', () => {
     emit();
     expect(sink.items).toHaveLength(0);
     expect(VolatileSessionsManager.fetchUserSession()).toEqual(stored);
-    expect(captureFrameOwner(sdk.metas, sdk.transports)).toBeUndefined();
+    expect(captureFrameTarget(sdk.metas, sdk.transports)).toBeUndefined();
     sdk.api.pushEvent('ordinary');
     expect(sdk.api.getSession()?.id).not.toBe(stored?.sessionId);
   });
@@ -142,7 +142,7 @@ describe('delayed Android frame reports', () => {
   it('drops paused and unsampled visits even while the public session ID stays the same', () => {
     const emit = setup();
     sdk.transports.pause();
-    expect(captureFrameOwner(sdk.metas, sdk.transports)).toBeUndefined();
+    expect(captureFrameTarget(sdk.metas, sdk.transports)).toBeUndefined();
     emit();
     sdk.transports.unpause();
     const session = VolatileSessionsManager.fetchUserSession();
@@ -150,7 +150,7 @@ describe('delayed Android frame reports', () => {
       throw new Error('Missing session');
     }
     VolatileSessionsManager.storeUserSession({ ...session, isSampled: false });
-    expect(captureFrameOwner(sdk.metas, sdk.transports)).toBeUndefined();
+    expect(captureFrameTarget(sdk.metas, sdk.transports)).toBeUndefined();
     emit();
     expect(sink.items).toHaveLength(0);
   });
@@ -200,7 +200,7 @@ describe('delayed Android frame reports', () => {
     const emit = setup();
     const session = sdk.instrumentations.instrumentations.find((i) => i instanceof SessionInstrumentation);
     session?.unpatch?.();
-    expect(captureFrameOwner(sdk.metas, sdk.transports)).toBeUndefined();
+    expect(captureFrameTarget(sdk.metas, sdk.transports)).toBeUndefined();
     emit();
     session?.initialize();
     sdk.api.setSession({ id: 'session-A' });

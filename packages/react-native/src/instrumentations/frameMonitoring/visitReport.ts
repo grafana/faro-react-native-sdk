@@ -47,14 +47,17 @@ function copySession(session: MetaSession): MetaSession {
   };
 }
 
-export function captureFrameOwner(metas: Metas, transports: Transports): FrameOwner | undefined {
+export function captureFrameTarget(metas: Metas, transports: Transports): FrameOwner | 'waitingForView' | undefined {
   const eligible = getSessionEligibility(transports);
   if (!eligible || transports.isPaused() || getDataCollectionPolicy()?.isEnabled === false) {
     return;
   }
   const { view, page, session } = metas.value;
-  if (!view?.name || !session?.id || session.attributes?.['isSampled'] === 'false' || !eligible(session.id)) {
+  if (!session?.id || session.attributes?.['isSampled'] === 'false' || !eligible(session.id)) {
     return;
+  }
+  if (!view?.name) {
+    return 'waitingForView';
   }
   return { viewName: view.name, sessionId: session.id, page: copyPage(page), session: copySession(session), eligible };
 }

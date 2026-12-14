@@ -196,8 +196,7 @@ internal object AndroidFrameVisits {
                     if (closed) return
                     observed.addOnFrameMetricsAvailableListener(callback, Handler(worker.looper))
                     listener = callback
-                    // Only count the interval after Android accepted this exact registration.
-                    stream.visit(requestedVisit, System.nanoTime(), System.currentTimeMillis())
+                    stream.attach(requestedVisit, System.nanoTime(), System.currentTimeMillis())
                     windows = stream
                 }
             } catch (_: RuntimeException) {

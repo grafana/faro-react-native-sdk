@@ -54,6 +54,7 @@ class AndroidFrameVisitsTest {
             assertTrue(AndroidFrameVisits.start(context, "owner"))
             shadowOf(Looper.getMainLooper()).idle()
             activity.windowFocusChanged(true)
+            reportFrame(activity.get())
             test(context, activity)
         } finally {
             AndroidFrameVisits.stop(context)
@@ -64,6 +65,10 @@ class AndroidFrameVisitsTest {
 
     private fun visitWithFrame(context: ReactApplicationContext, activity: Activity, visit: String): FrameMetrics {
         assertTrue(AndroidFrameVisits.visit(context, "owner", visit))
+        return reportFrame(activity)
+    }
+
+    private fun reportFrame(activity: Activity): FrameMetrics {
         val start = System.nanoTime()
         SystemClock.sleep(1)
         val frame = FrameMetricsBuilder()
@@ -119,6 +124,7 @@ class AndroidFrameVisitsTest {
             context.onHostResume(b.get())
             b.windowFocusChanged(true)
             assertNotSame(stale, focus())
+            reportFrame(b.get())
             visitWithFrame(context, b.get(), "Details")
             stale.onWindowFocusChanged(false)
             visitWithFrame(context, b.get(), "second tail")
@@ -128,6 +134,26 @@ class AndroidFrameVisitsTest {
         } finally {
             b.pause().stop().destroy()
         }
+    }
+
+    @Test @Config(sdk = [35])
+    fun visitRequestedBeforeListenerAttachmentCannotClaimFullCoverage() = withSurface { context, activity ->
+        AndroidFrameVisits.stop(context, "owner")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(AndroidFrameVisits.start(context, "owner"))
+        assertTrue(AndroidFrameVisits.visit(context, "owner", "Landing"))
+        // A busy first draw delays registration. Android need not replay it to a new listener.
+        SystemClock.sleep(100)
+        shadowOf(Looper.getMainLooper()).idle()
+        visitWithFrame(context, activity.get(), "Landing")
+        visitWithFrame(context, activity.get(), "Catalog")
+        visitWithFrame(context, activity.get(), "Details")
+
+        val report = AndroidFrameVisits.drain(context, "owner").single()
+        assertEquals("Catalog", report.visitId)
+        assertEquals(1, report.total)
+        assertEquals(0, report.slow.count)
+        assertEquals(0, report.frozen.count)
     }
 
     @Test @Config(sdk = [35])
@@ -150,6 +176,7 @@ class AndroidFrameVisitsTest {
             if (registration == 0) {
                 activity.windowFocusChanged(false)
                 activity.windowFocusChanged(true)
+                reportFrame(activity.get())
             }
         }
         assertEquals((16 until 80).map { "visit$it" }, AndroidFrameVisits.drain(context, "owner").map { it.visitId })
@@ -163,11 +190,14 @@ class AndroidFrameVisitsTest {
         visitWithFrame(context, activity.get(), "tail")
         activity.windowFocusChanged(false)
         activity.windowFocusChanged(true)
+        reportFrame(activity.get())
         visitWithFrame(context, activity.get(), "before duplicate")
         val duplicate = visitWithFrame(context, activity.get(), "unfinished tail")
         shadowOf(activity.get().window).reportOnFrameMetricsAvailable(duplicate)
-        assertTrue(AndroidFrameVisits.visit(context, "owner", "recovered"))
+        assertTrue(AndroidFrameVisits.visit(context, "owner", "during restart"))
         shadowOf(Looper.getMainLooper()).idle()
+        // This visit began on the failed stream. Only the next visit is fully observed.
+        visitWithFrame(context, activity.get(), "during restart")
         visitWithFrame(context, activity.get(), "recovered")
         visitWithFrame(context, activity.get(), "next")
         assertEquals(listOf("verified", "before duplicate", "recovered"), AndroidFrameVisits.drain(context, "owner").map { it.visitId })

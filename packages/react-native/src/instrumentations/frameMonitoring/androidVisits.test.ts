@@ -345,13 +345,17 @@ it.each([21, 24, 25])('keeps legacy measurements on Android API %i with per-visi
   }
 });
 
-it('waits for a named view on API 26 without starting the legacy monitor', async () => {
+it('arms the listener before the first view on API 26 but only counts a named visit', async () => {
   const version = jest.replaceProperty(Platform, 'Version', 26);
   try {
     const { sdk } = start(null);
+    expect(native.startFrameVisits).toHaveBeenCalledTimes(1);
+    const producer = native.startFrameVisits.mock.calls[0][0];
     await jest.advanceTimersByTimeAsync(1000);
-    expect(native.startFrameVisits).not.toHaveBeenCalled();
+    expect(native.setFrameVisit).not.toHaveBeenCalled();
+    expect(native.getFrameVisitReports).not.toHaveBeenCalled();
     sdk.api.setView({ name: 'Details' });
+    expect(native.setFrameVisit).toHaveBeenCalledWith(producer, expect.any(String));
     await jest.advanceTimersByTimeAsync(1000);
     expect(native.startFrameVisits).toHaveBeenCalledTimes(1);
     expect(native.getFrameVisitReports).toHaveBeenCalledTimes(1);
@@ -359,6 +363,38 @@ it('waits for a named view on API 26 without starting the legacy monitor', async
   } finally {
     version.restore();
   }
+});
+
+it('stops a waiting listener on opt-out and never starts a visit while disabled', async () => {
+  const policy = await createDataCollectionPolicy();
+  setDataCollectionPolicy(policy);
+  const { sdk } = start(null);
+  const producer = native.startFrameVisits.mock.calls[0][0];
+  await policy.disable();
+  expect(native.stopFrameVisits).toHaveBeenCalledWith(producer);
+  sdk.api.setView({ name: 'Landing' });
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(native.setFrameVisit).not.toHaveBeenCalled();
+  expect(native.getFrameVisitReports).not.toHaveBeenCalled();
+  await policy.enable();
+  expect(native.startFrameVisits).toHaveBeenCalledTimes(2);
+  expect(native.setFrameVisit).toHaveBeenCalledWith(native.startFrameVisits.mock.calls[1][0], expect.any(String));
+});
+
+it('does not arm a listener for a paused or unsampled session without a view', async () => {
+  const { sdk } = start(null);
+  sdk.pause();
+  expect(native.stopFrameVisits).toHaveBeenCalledTimes(1);
+  const stored = VolatileSessionsManager.fetchUserSession();
+  if (!stored) {
+    throw new Error('Missing session');
+  }
+  VolatileSessionsManager.storeUserSession({ ...stored, isSampled: false });
+  sdk.transports.unpause();
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(native.startFrameVisits).toHaveBeenCalledTimes(1);
+  expect(native.setFrameVisit).not.toHaveBeenCalled();
+  expect(native.getFrameVisitReports).not.toHaveBeenCalled();
 });
 
 it('does not mix in legacy data if a supported Android observer unexpectedly declines a visit', async () => {

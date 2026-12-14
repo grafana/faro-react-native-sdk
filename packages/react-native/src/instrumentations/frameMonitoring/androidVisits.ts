@@ -7,7 +7,7 @@ import { getDataCollectionPolicy, observeDataCollection } from '../../dataCollec
 import { frameVisitBoundaries } from '../../navigation/frameVisitBoundary';
 
 import { observePause } from './observePause';
-import { captureFrameOwner, sendFrameReport } from './visitReport';
+import { captureFrameTarget, sendFrameReport } from './visitReport';
 import type { FrameOwner, NativeVisitReport } from './visitReport';
 
 interface VisitBridge {
@@ -157,6 +157,17 @@ export class AndroidFrameVisits {
     }
   }
 
+  private ensureProducer(): string | undefined {
+    if (!this.producer) {
+      const producer = genShortID();
+      if (!this.native.startFrameVisits(producer)) {
+        return;
+      }
+      this.producer = producer;
+    }
+    return this.producer;
+  }
+
   private sync = (): void => {
     if (active !== this) {
       return;
@@ -170,9 +181,17 @@ export class AndroidFrameVisits {
       if (this.transitionDepth) {
         return;
       }
-      const next = captureFrameOwner(metas, transports);
+      const next = captureFrameTarget(metas, transports);
       if (!next) {
         this.reset();
+        return;
+      }
+      if (next === 'waitingForView') {
+        // Let Android confirm observation before navigation. No visit or report owns these frames.
+        if (this.owners.size) {
+          this.reset();
+        }
+        this.ensureProducer();
         return;
       }
       if (
@@ -192,15 +211,12 @@ export class AndroidFrameVisits {
         return;
       }
       this.closeVisit();
-      if (!this.producer) {
-        const producer = genShortID();
-        if (!this.native.startFrameVisits(producer)) {
-          return;
-        }
-        this.producer = producer;
+      const producer = this.ensureProducer();
+      if (!producer) {
+        return;
       }
       const visit = String(++this.visitSequence);
-      if (this.native.setFrameVisit(this.producer, visit)) {
+      if (this.native.setFrameVisit(producer, visit)) {
         if (this.owners.size >= MAX_RETAINED_VISITS) {
           const oldest = this.owners.keys().next();
           if (!oldest.done) {
@@ -221,7 +237,7 @@ export class AndroidFrameVisits {
   private async drain(): Promise<void> {
     this.sync();
     const producer = this.producer;
-    if (!producer || this.pending || active !== this) {
+    if (!producer || !this.owners.size || this.pending || active !== this) {
       return;
     }
     // A lost bridge reply cannot hold the next foreground visit hostage.
