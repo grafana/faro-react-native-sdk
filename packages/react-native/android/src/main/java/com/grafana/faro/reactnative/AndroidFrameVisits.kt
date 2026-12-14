@@ -12,7 +12,6 @@ import androidx.annotation.RequiresApi
 import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.common.LifecycleState
-import java.util.ArrayDeque
 
 /** Only the current RN runtime and instrumentation may change or drain the listener. */
 internal object AndroidFrameVisits {
@@ -63,10 +62,9 @@ internal object AndroidFrameVisits {
         private var window: Window? = null
         private var focusListener: ViewTreeObserver.OnWindowFocusChangeListener? = null
         private var thread: HandlerThread? = null
-        private var listener: Window.OnFrameMetricsAvailableListener? = null
+        private var listener: FrameListener? = null
         private var requestedVisit: String? = null
-        private var windows: FrameVisitWindows? = null
-        private val retainedReports = ArrayDeque<FrameVisitReport>()
+        private val windows = FrameVisitWindows()
 
         fun start() {
             main.post {
@@ -80,35 +78,28 @@ internal object AndroidFrameVisits {
         @Synchronized
         fun visit(id: String?) {
             requestedVisit = id
-            val current = windows ?: return
-            if (id != null && current.failed) {
+            val current = listener ?: return
+            if (id != null && windows.failed) {
                 // A malformed or reordered stream cannot prove its next visit. Register afresh.
                 main.post {
-                    if (synchronized(this) { !closed && windows === current }) {
+                    if (synchronized(this) { !closed && listener === current }) {
                         detachFrames()
                         updateFocus(window?.decorView?.hasWindowFocus() == true)
                     }
                 }
             } else {
-                current.visit(id, System.nanoTime(), System.currentTimeMillis())
+                windows.visit(id, System.nanoTime(), System.currentTimeMillis())
             }
         }
 
         @Synchronized
-        fun drain(): List<FrameVisitReport> {
-            collectVerified()
-            return retainedReports.toList().also { retainedReports.clear() }
-        }
-
-        private fun collectVerified() {
-            windows?.let { retainedReports.addAll(it.drain()) }
-        }
+        fun drain(): List<FrameVisitReport> = windows.drain()
 
         fun close() {
             synchronized(this) {
                 closed = true
-                windows = null
-                retainedReports.clear()
+                windows.detach()
+                windows.drain()
                 requestedVisit = null
             }
             main.post {
@@ -164,6 +155,27 @@ internal object AndroidFrameVisits {
             detachFrames()
         }
 
+        private inner class FrameListener(val observed: Window) : Window.OnFrameMetricsAvailableListener {
+            var detachedThrough = -1L
+
+            override fun onFrameMetricsAvailable(reportedWindow: Window, frame: FrameMetrics, lost: Int) {
+                synchronized(this@Surface) {
+                    if (closed || reportedWindow !== observed) return
+                    // Render-only frames have no UI input, animation or layout stage. DRAW_DURATION
+                    // includes time until RenderThread sync and cannot identify a UI submission.
+                    val ui = frame.getMetric(FrameMetrics.INPUT_HANDLING_DURATION) > 0 ||
+                        frame.getMetric(FrameMetrics.ANIMATION_DURATION) > 0 ||
+                        frame.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION) > 0
+                    windows.frame(
+                        frame.getMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP),
+                        frame.getMetric(FrameMetrics.TOTAL_DURATION), lost, ui,
+                        System.nanoTime(), System.currentTimeMillis(),
+                        if (listener === this) null else detachedThrough,
+                    )
+                }
+            }
+        }
+
         private fun updateFocus(hasFocus: Boolean) {
             val observed = window ?: return
             if (closed || !hasFocus) {
@@ -171,22 +183,7 @@ internal object AndroidFrameVisits {
                 return
             }
             if (listener != null || !observed.decorView.isHardwareAccelerated) return
-            val stream = FrameVisitWindows(retainedReports)
-            val callback = Window.OnFrameMetricsAvailableListener { reportedWindow, frame, lost ->
-                synchronized(this) {
-                    if (closed || windows !== stream || reportedWindow !== observed) return@OnFrameMetricsAvailableListener
-                    // Render-only frames have no UI input, animation or layout stage. DRAW_DURATION
-                    // includes time until RenderThread sync and cannot identify a UI submission.
-                    val ui = frame.getMetric(FrameMetrics.INPUT_HANDLING_DURATION) > 0 ||
-                        frame.getMetric(FrameMetrics.ANIMATION_DURATION) > 0 ||
-                        frame.getMetric(FrameMetrics.LAYOUT_MEASURE_DURATION) > 0
-                    stream.frame(
-                        frame.getMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP),
-                        frame.getMetric(FrameMetrics.TOTAL_DURATION), lost, ui,
-                        System.nanoTime(), System.currentTimeMillis(),
-                    )
-                }
-            }
+            val callback = FrameListener(observed)
             try {
                 val worker = thread ?: HandlerThread("Faro frame visits").also {
                     it.start()
@@ -196,8 +193,7 @@ internal object AndroidFrameVisits {
                     if (closed) return
                     observed.addOnFrameMetricsAvailableListener(callback, Handler(worker.looper))
                     listener = callback
-                    stream.attach(requestedVisit, System.nanoTime(), System.currentTimeMillis())
-                    windows = stream
+                    windows.attach(requestedVisit, System.nanoTime(), System.currentTimeMillis())
                 }
             } catch (_: RuntimeException) {
                 // A disappearing or software-rendered window has no eligible source.
@@ -206,14 +202,14 @@ internal object AndroidFrameVisits {
         }
 
         private fun detachFrames() {
-            synchronized(this) {
-                collectVerified()
-                windows = null
+            val previous = synchronized(this) {
+                val current = listener ?: return
+                current.detachedThrough = windows.detach()
+                listener = null
+                current
             }
-            val previous = listener ?: return
-            listener = null
             try {
-                window?.removeOnFrameMetricsAvailableListener(previous)
+                previous.observed.removeOnFrameMetricsAvailableListener(previous)
             } catch (_: RuntimeException) {
                 // The renderer may already have removed this registration.
             }

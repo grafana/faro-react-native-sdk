@@ -244,6 +244,61 @@ class FrameVisitWindowsTest {
         assertTrue(stream.drain().isEmpty())
     }
 
+    @Test fun anotherLateCallbackCanRetractAnOlderVisitAfterReattachmentFails() {
+        visit("earlier", 0)
+        frame(ms)
+        visit("affected", 30 * ms)
+        frame(35 * ms)
+        visit("tail", 60 * ms)
+        frame(65 * ms)
+        stream.detach()
+        stream.attach("tail", 70 * ms, epoch + 70)
+
+        stream.frame(40 * ms, 18 * ms, 0, true, 80 * ms, epoch + 80)
+        assertTrue(stream.failed)
+        stream.frame(5 * ms, 18 * ms, 0, true, 81 * ms, epoch + 81)
+        assertTrue(stream.drain().isEmpty())
+    }
+
+    @Test fun renderOnlyFrameFinishingAfterReattachmentCanCrossARetainedVisit() {
+        visit("earlier", 0)
+        frame(ms)
+        visit("affected", 30 * ms)
+        frame(35 * ms)
+        visit("tail", 60 * ms)
+        frame(61 * ms)
+        stream.detach()
+        stream.attach("tail", 70 * ms, epoch + 70)
+
+        // The completion is in order, but the slow frame started on "affected".
+        frame(40 * ms, 38 * ms, ui = false)
+        frame(81 * ms)
+        visit("recovered", 90 * ms)
+        frame(91 * ms)
+        visit("next", 100 * ms)
+        frame(101 * ms)
+        assertEquals(listOf("earlier", "recovered"), stream.drain().map { it.visitId })
+    }
+
+    @Test fun unboundedLossFromOldListenerCannotInvalidateItsReplacement() {
+        visit("first", 0)
+        frame(ms)
+        visit("second", 10 * ms)
+        frame(11 * ms)
+        visit("tail", 20 * ms)
+        frame(21 * ms)
+        val through = stream.detach()
+        stream.attach("tail", 30 * ms, epoch + 30)
+        frame(31 * ms)
+        visit("current", 40 * ms)
+        frame(41 * ms)
+
+        stream.frame(21 * ms, ms, 1, true, 45 * ms, epoch + 45, detachedThrough = through)
+        visit("next", 50 * ms)
+        frame(51 * ms)
+        assertEquals(listOf("current"), stream.drain().map { it.visitId })
+    }
+
     @Test fun rendererAndConsumerBacklogsStayBoundedWithoutMergingVisits() {
         repeat(160) { n ->
             visit("visit$n", n * 10 * ms)

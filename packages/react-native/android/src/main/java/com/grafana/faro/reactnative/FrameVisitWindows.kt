@@ -33,8 +33,8 @@ internal data class FrameVisitReport(
     val id: String = UUID.randomUUID().toString()
 }
 
-/** One uninterrupted Android window listener. All calls are serialized by its owner. */
-internal class FrameVisitWindows(private val retainedReports: ArrayDeque<FrameVisitReport> = ArrayDeque()) {
+/** One producer's frame history. All calls are serialized by its owner. */
+internal class FrameVisitWindows {
     private class Window(val visit: String, val visitStart: Long, val start: Long) {
         var end = Long.MAX_VALUE
         var endMs = 0L
@@ -68,6 +68,25 @@ internal class FrameVisitWindows(private val retainedReports: ArrayDeque<FrameVi
         // Android need not replay a draw already in flight at registration.
         awaitingUiSince = now
         visit(ongoingVisit, now, wallMs)
+    }
+
+    // Keep the ordered prefix and its undrained reports across focus changes.
+    fun detach(): Long {
+        windows.clear()
+        cuts.clear()
+        active = null
+        failed = false
+        return reports.peekLast()?.ownershipEndNs ?: -1L
+    }
+
+    private fun retractAfter(safeThrough: Long, through: Long = Long.MAX_VALUE) {
+        if (reports.isEmpty() || reports.last.ownershipEndNs <= safeThrough) return
+        val pending = reports.descendingIterator()
+        while (pending.hasNext()) {
+            val end = pending.next().ownershipEndNs
+            if (end <= safeThrough) break
+            if (end <= through) pending.remove()
+        }
     }
 
     fun visit(id: String?, now: Long, wallMs: Long) {
@@ -114,10 +133,17 @@ internal class FrameVisitWindows(private val retainedReports: ArrayDeque<FrameVi
         open(w.visit, w.visitStart, at - elapsed % PERIOD_NS)
     }
 
-    fun frame(start: Long, duration: Long, dropped: Int, hasUiWork: Boolean, now: Long, wallMs: Long) {
-        if (failed && reports.isEmpty()) return
+    fun frame(
+        start: Long, duration: Long, dropped: Int, hasUiWork: Boolean, now: Long, wallMs: Long,
+        detachedThrough: Long? = null,
+    ) {
+        if ((failed || detachedThrough != null) && reports.isEmpty()) return
         val end = start + duration
         val validTiming = start >= 0 && duration > 0 && end >= start && end <= now
+        // Unknown loss has no lower bound. A callback queued at detach can only
+        // retract reports that existed then, never affect a newer listener.
+        val safeThrough = if (validTiming && dropped == 0) start else -1L
+        if (detachedThrough != null) return retractAfter(safeThrough, detachedThrough)
         if (failed || !validTiming || dropped < 0 ||
             end < lastEnd || (end == lastEnd && start <= lastStart) ||
             (hasUiWork && start <= lastUiStart)
@@ -125,10 +151,7 @@ internal class FrameVisitWindows(private val retainedReports: ArrayDeque<FrameVi
             failed = true
             windows.clear()
             cuts.clear()
-            // Even after failure, another late callback can affect a report awaiting drain.
-            // Keep visits whose ownership ended before the frame; unknown loss has no lower bound.
-            val safeThrough = if (validTiming && dropped == 0) start else -1L
-            while (reports.isNotEmpty() && reports.last.ownershipEndNs > safeThrough) reports.removeLast()
+            retractAfter(safeThrough)
             active = null
             return
         }
@@ -152,7 +175,8 @@ internal class FrameVisitWindows(private val retainedReports: ArrayDeque<FrameVi
                 }
             }
         } else if (duration > SLOW_NS) {
-            // A slow frame spanning a route/foreground cut makes every overlapping window unknown.
+            // A render-only frame can finish in order but start before a confirmed cut.
+            retractAfter(start)
             for (w in windows) if (start < w.end && end > w.start) w.reliable = false
         }
         for (cut in cuts) {
@@ -178,10 +202,7 @@ internal class FrameVisitWindows(private val retainedReports: ArrayDeque<FrameVi
             while (windows.isNotEmpty() && windows.first.end <= start && windows.first.confirmAfter <= start) {
                 val w = windows.removeFirst()
                 if (w.reliable && w.total > 0) {
-                    // Both queues share one bound; reports kept across a detach are older.
-                    if (retainedReports.size + reports.size == MAX_WINDOWS) {
-                        (if (retainedReports.isEmpty()) reports else retainedReports).removeFirst()
-                    }
+                    if (reports.size == MAX_WINDOWS) reports.removeFirst()
                     reports.addLast(FrameVisitReport(
                         w.visit, w.endMs, w.end - w.start, w.total, w.slow, w.frozen, maxOf(w.end, w.confirmAfter),
                     ))

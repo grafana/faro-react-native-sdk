@@ -1305,8 +1305,13 @@ initializeFaro({
 
 **Per-visit Android frames.** To count individual frames for each screen, enable
 `refreshRateVitals: true` and set `frameMonitoringOptions: { androidPerViewFrames: true }`.
-Rebuild the Android app to include the native observer. On Android API 25 and earlier,
-the SDK keeps sending the existing slow and frozen frame measurements. It also falls
+Rebuild the Android app to include the native observer. On API 26 and later,
+per-visit events replace `app_frames_rate` and `app_frozen_frame`. Update alerts
+that use those measurements before opting in. Per-visit counts use fixed thresholds
+of 16 ms and 700 ms, regardless of `targetFps` and `frozenFrameThresholdMs`.
+
+On Android API 25 and earlier, the SDK keeps sending the existing slow and
+frozen frame measurements. It also falls
 back to those measurements if the installed app lacks the observer or Faro Core
 keeps its pause state private (as in 2.8.2 and 2.9.0).
 Per-visit reporting was verified with Core 2.10.0 and 2.15.0. On Android API 26

@@ -6,6 +6,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.FrameMetrics
 import android.view.ViewTreeObserver
+import android.view.Window
 import com.facebook.react.bridge.ReactApplicationContext
 import java.lang.reflect.Modifier
 import org.junit.Assert.assertEquals
@@ -166,6 +167,54 @@ class AndroidFrameVisitsTest {
         visitWithFrame(context, activity.get(), "Cart")
         assertEquals(listOf("Catalog"), AndroidFrameVisits.drain(context, "owner").map { it.visitId })
         assertTrue(AndroidFrameVisits.drain(context, "owner").isEmpty())
+    }
+
+    @Test @Config(sdk = [35])
+    fun lateFrameOnReplacementListenerRetractsOverlappingVisit() = withSurface { context, activity ->
+        val late = queueVisitsBeforeFocusLoss(context, activity)
+        activity.windowFocusChanged(true)
+        shadowOf(activity.get().window).reportOnFrameMetricsAvailable(late)
+
+        assertEquals(listOf("earlier"), AndroidFrameVisits.drain(context, "owner").map { it.visitId })
+    }
+
+    @Test @Config(sdk = [35])
+    fun callbackQueuedBeforeFocusLossCannotEraseANewerVisit() = withSurface { context, activity ->
+        val source = ReflectionHelpers.getStaticField<Any>(AndroidFrameVisits::class.java, "source")
+        val old = ReflectionHelpers.getField<Window.OnFrameMetricsAvailableListener>(source, "listener")
+        val late = queueVisitsBeforeFocusLoss(context, activity)
+        activity.windowFocusChanged(true)
+        reportFrame(activity.get())
+        visitWithFrame(context, activity.get(), "newer")
+        visitWithFrame(context, activity.get(), "new tail")
+        activity.windowFocusChanged(false)
+        old.onFrameMetricsAvailable(activity.get().window, late, 0)
+
+        assertEquals(listOf("earlier", "newer"), AndroidFrameVisits.drain(context, "owner").map { it.visitId })
+        assertTrue(AndroidFrameVisits.drain(context, "owner").isEmpty())
+    }
+
+    private fun queueVisitsBeforeFocusLoss(
+        context: ReactApplicationContext,
+        activity: ActivityController<Activity>,
+    ): FrameMetrics {
+        visitWithFrame(context, activity.get(), "earlier")
+        visitWithFrame(context, activity.get(), "affected")
+        // This slow frame belongs to "affected", but its callback arrives after focus loss.
+        val start = System.nanoTime()
+        // Robolectric's SystemClock.sleep does not advance System.nanoTime().
+        Thread.sleep(20)
+        val late = FrameMetricsBuilder()
+            .setMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP, start)
+            .setMetric(FrameMetrics.VSYNC_TIMESTAMP, start)
+            .setMetric(FrameMetrics.ANIMATION_DURATION, 18_000_000)
+            .build()
+        assertEquals(18_000_000L, late.getMetric(FrameMetrics.TOTAL_DURATION))
+        assertEquals(start, late.getMetric(FrameMetrics.INTENDED_VSYNC_TIMESTAMP))
+        assertTrue(System.nanoTime() - start >= late.getMetric(FrameMetrics.TOTAL_DURATION))
+        visitWithFrame(context, activity.get(), "tail")
+        activity.windowFocusChanged(false)
+        return late
     }
 
     @Test @Config(sdk = [35])
