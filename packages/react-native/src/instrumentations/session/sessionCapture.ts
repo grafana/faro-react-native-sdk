@@ -5,8 +5,13 @@ import type { TransportItem, Transports } from '@grafana/faro-core';
 // transports object is wrapped once; the wrapper routes items to the handler of
 // the instrumentation that currently owns it, so a superseded instance yields.
 export type SessionCaptureHandler = (item: TransportItem) => TransportItem | null;
+export type SessionEligibility = (sessionId: string) => boolean;
 
-const activeSessionCaptureHandlers = new WeakMap<Transports, SessionCaptureHandler>();
+const activeSessionCaptures = new WeakMap<
+  Transports,
+  { handler: SessionCaptureHandler; eligible: SessionEligibility }
+>();
+const sessionBoundItems = new WeakMap<TransportItem, SessionEligibility>();
 const sessionCaptureWrappers = new WeakMap<
   Transports,
   { wrapped: Transports['execute']; original: Transports['execute'] }
@@ -19,15 +24,42 @@ const sessionCaptureWrappers = new WeakMap<
  * item belongs to an unsampled session.
  */
 export function captureSessionItem(transports: Transports, item: TransportItem): TransportItem | null {
-  const activeHandler = activeSessionCaptureHandlers.get(transports);
-  return activeHandler == null ? item : activeHandler(item);
+  const active = activeSessionCaptures.get(transports);
+  const expected = sessionBoundItems.get(item);
+  if (expected) {
+    const id = item.meta.session?.id;
+    return active?.eligible === expected && id && expected(id) ? item : null;
+  }
+  return active == null ? item : active.handler(item);
+}
+
+/** A queued frame report must never create, extend, or migrate to another session. */
+export function getSessionEligibility(transports: Transports): SessionEligibility | undefined {
+  return activeSessionCaptures.get(transports)?.eligible;
+}
+
+export function executeForCapturedSession(
+  transports: Transports,
+  item: TransportItem,
+  eligible: SessionEligibility
+): void {
+  if (getSessionEligibility(transports) !== eligible || transports.isPaused()) {
+    return;
+  }
+  // The marker stays with this item if another extension defers or retries execute().
+  sessionBoundItems.set(item, eligible);
+  transports.execute(item);
 }
 
 export function isActiveSessionCaptureHandler(transports: Transports, handler: SessionCaptureHandler): boolean {
-  return activeSessionCaptureHandlers.get(transports) === handler;
+  return activeSessionCaptures.get(transports)?.handler === handler;
 }
 
-export function installSessionCaptureHandler(transports: Transports, handler: SessionCaptureHandler): void {
+export function installSessionCaptureHandler(
+  transports: Transports,
+  handler: SessionCaptureHandler,
+  eligible: SessionEligibility
+): void {
   if (!sessionCaptureWrappers.has(transports)) {
     const original = transports.execute;
     const wrapped: Transports['execute'] = (item) => {
@@ -41,7 +73,7 @@ export function installSessionCaptureHandler(transports: Transports, handler: Se
     sessionCaptureWrappers.set(transports, { wrapped, original });
   }
 
-  activeSessionCaptureHandlers.set(transports, handler);
+  activeSessionCaptures.set(transports, { handler, eligible });
 }
 
 export function uninstallSessionCaptureHandler(transports: Transports, handler: SessionCaptureHandler): void {
@@ -49,7 +81,7 @@ export function uninstallSessionCaptureHandler(transports: Transports, handler: 
     return;
   }
 
-  activeSessionCaptureHandlers.delete(transports);
+  activeSessionCaptures.delete(transports);
   const wrapper = sessionCaptureWrappers.get(transports);
   // If something else wrapped `execute` since, keep ours as a pass-through.
   if (wrapper != null && transports.execute === wrapper.wrapped) {
