@@ -6,6 +6,9 @@
  * Note: To enable frame monitoring, set `refreshRateVitals: true` in ReactNativeConfig.
  */
 export interface FrameMonitoringOptions {
+  /** Report separate per-visit slow and frozen counts from Android window frames (API 26+). */
+  androidPerViewFrames?: boolean;
+
   /**
    * Target frames per second for slow frame detection.
    * Frames rendering below this threshold are considered "slow".
