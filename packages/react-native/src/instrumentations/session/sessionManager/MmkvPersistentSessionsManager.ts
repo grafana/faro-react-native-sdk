@@ -41,7 +41,8 @@ function loadMmkvModule(): MmkvModule {
     return require('react-native-mmkv') as MmkvModule;
   } catch (error) {
     throw new Error(
-      `react-native-mmkv could not be loaded. Install it and rebuild the native project. ${errorMessage(error)}`
+      `react-native-mmkv could not be loaded. Install it and rebuild the native project. ${errorMessage(error)}`,
+      { cause: error }
     );
   }
 }
@@ -89,7 +90,7 @@ function createMmkvInstance(): MMKV {
     return new mmkv.MMKV(configuration);
   } catch (error) {
     releaseSessionPersistenceOwnership();
-    throw new Error(`Session persistence could not be initialized. ${errorMessage(error)}`);
+    throw new Error(`Session persistence could not be initialized. ${errorMessage(error)}`, { cause: error });
   }
 }
 
