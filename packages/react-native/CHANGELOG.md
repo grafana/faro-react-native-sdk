@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.2.0](https://github.com/grafana/faro-react-native-sdk/compare/faro-react-native-v2.1.0...faro-react-native-v2.2.0) (2026-12-15)
+
+
+### Features
+
+* **react-native:** count Android frames per screen visit ([#327](https://github.com/grafana/faro-react-native-sdk/issues/327)) ([0f8bb2f](https://github.com/grafana/faro-react-native-sdk/commit/0f8bb2fb346a6a724182ed1ba0c0f5ec0528119b))
+
+
+### Bug Fixes
+
+* **deps:** add @eslint/js and preserve error causes for ESLint 10 ([9b05879](https://github.com/grafana/faro-react-native-sdk/commit/9b05879e0e477640009d2ad52223ebbd63c157b9))
+
 ## [2.1.0](https://github.com/grafana/faro-react-native-sdk/compare/faro-react-native-v2.0.1...faro-react-native-v2.1.0) (2026-12-09)
 
 ### Features
