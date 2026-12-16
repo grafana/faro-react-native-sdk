@@ -1,6 +1,6 @@
 {
   "name": "@grafana/faro-react-native",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Faro instrumentations, metas, transports for React Native.",
   "keywords": [
     "observability",
@@ -75,7 +75,7 @@
     }
   },
   "devDependencies": {
-    "@types/node": "24.19.4",
+    "@types/node": "24.19.5",
     "@types/react": "19.3.3",
     "@types/react-test-renderer": "19.3.1",
     "react-native-mmkv": "4.3.2",

@@ -31,7 +31,7 @@
     "react-native-screens": "^4.28.0"
   },
   "devDependencies": {
-    "@babel/core": "7.29.17",
+    "@babel/core": "7.29.19",
     "@babel/preset-env": "7.29.17",
     "@react-native-community/cli": "21.1.2",
     "@react-native/babel-preset": "0.89.0",
