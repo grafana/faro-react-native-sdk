@@ -2,7 +2,13 @@ import { EVENT_VIEW_CHANGED, TransportItemType } from '@grafana/faro-core';
 import type { EventAttributes, TransportItem } from '@grafana/faro-core';
 
 import { EVENT_NAVIGATION } from '../../navigation/utils';
-import { EVENT_APP_STATE_CHANGED } from '../appState';
+import {
+  ANDROID_APP_STATE_ATTRIBUTE,
+  APP_LIFECYCLE_FOREGROUND,
+  EVENT_APP_LIFECYCLE,
+  IOS_APP_STATE_ATTRIBUTE,
+  isStartingStateLifecycleEvent,
+} from '../appState';
 
 export enum SessionActivityKind {
   Meaningful = 'meaningful',
@@ -31,10 +37,12 @@ export function classifySessionActivity(item: TransportItem): SessionActivityKin
     return SessionActivityKind.Meaningful;
   }
 
+  // Only the return to the foreground counts. The starting state and every other value are passive.
   if (
-    payload.name === EVENT_APP_STATE_CHANGED &&
-    payload.attributes?.['fromState'] === 'background' &&
-    payload.attributes?.['toState'] === 'active'
+    payload.name === EVENT_APP_LIFECYCLE &&
+    !isStartingStateLifecycleEvent(item.payload) &&
+    (payload.attributes?.[IOS_APP_STATE_ATTRIBUTE] === APP_LIFECYCLE_FOREGROUND ||
+      payload.attributes?.[ANDROID_APP_STATE_ATTRIBUTE] === APP_LIFECYCLE_FOREGROUND)
   ) {
     return SessionActivityKind.Meaningful;
   }
