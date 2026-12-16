@@ -36,26 +36,26 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@babel/core@npm:7.29.17, @babel/core@npm:^7.11.6, @babel/core@npm:^7.12.3, @babel/core@npm:^7.23.9, @babel/core@npm:^7.24.4, @babel/core@npm:^7.25.2, @babel/core@npm:^7.27.4":
-  version: 7.29.17
-  resolution: "@babel/core@npm:7.29.17"
+"@babel/core@npm:7.29.19, @babel/core@npm:^7.11.6, @babel/core@npm:^7.12.3, @babel/core@npm:^7.23.9, @babel/core@npm:^7.24.4, @babel/core@npm:^7.25.2, @babel/core@npm:^7.27.4":
+  version: 7.29.19
+  resolution: "@babel/core@npm:7.29.19"
   dependencies:
     "@babel/code-frame": "npm:^7.29.17"
-    "@babel/generator": "npm:^7.29.17"
+    "@babel/generator": "npm:^7.29.19"
     "@babel/helper-compilation-targets": "npm:^7.29.17"
     "@babel/helper-module-transforms": "npm:^7.29.17"
-    "@babel/helpers": "npm:^7.29.17"
-    "@babel/parser": "npm:^7.29.17"
+    "@babel/helpers": "npm:^7.29.19"
+    "@babel/parser": "npm:^7.29.19"
     "@babel/template": "npm:^7.29.17"
-    "@babel/traverse": "npm:^7.29.17"
-    "@babel/types": "npm:^7.29.17"
+    "@babel/traverse": "npm:^7.29.18"
+    "@babel/types": "npm:^7.29.18"
     "@jridgewell/remapping": "npm:^2.3.5"
     convert-source-map: "npm:^2.0.0"
     debug: "npm:^4.1.0"
     gensync: "npm:^1.0.0-beta.2"
     json5: "npm:^2.2.3"
     semver: "npm:^6.3.1"
-  checksum: 10c0/f71202270bf47b39331180620e1931a72e381fef2a7562df47643a4627cd1d0a15ae2f568d5d6ecc26296773a40102a2ef0550ee4176b49a9846fcfbed6b9b4c
+  checksum: 10c0/dbbbbc3e11ece0f0cbd0d9b16c70479f40c018d5f43146bd11f5ae6caa2aa336baf8cc96043bcc417b38ba9c20f359bb608ffffa206712e8633c3dcfb4a91dd3
   languageName: node
   linkType: hard
 
@@ -73,16 +73,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@babel/generator@npm:^7.27.5, @babel/generator@npm:^7.29.1, @babel/generator@npm:^7.29.17":
-  version: 7.29.17
-  resolution: "@babel/generator@npm:7.29.17"
+"@babel/generator@npm:^7.27.5, @babel/generator@npm:^7.29.1, @babel/generator@npm:^7.29.17, @babel/generator@npm:^7.29.19":
+  version: 7.29.19
+  resolution: "@babel/generator@npm:7.29.19"
   dependencies:
-    "@babel/parser": "npm:^7.29.17"
-    "@babel/types": "npm:^7.29.17"
+    "@babel/parser": "npm:^7.29.19"
+    "@babel/types": "npm:^7.29.18"
     "@jridgewell/gen-mapping": "npm:^0.3.12"
     "@jridgewell/trace-mapping": "npm:^0.3.28"
     jsesc: "npm:^3.0.2"
-  checksum: 10c0/70dd1e3cf971b8cf1f7873e971bcdbd38f70b8e6410d19be0c262c1b893ccf3f3220e57e585804ca5dc6fc689d8e3c9fff3eb7fd611b6dbda9f0d869995deb09
+  checksum: 10c0/bdde0d1a6530bda4240b1152cc0c33ae46b6df8b5eec36aff2a51da63f3715eb9a8c09916366d22595825361c4e3d0b0d2e454da537561411603a5e8ae233f9f
   languageName: node
   linkType: hard
 
@@ -278,24 +278,24 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@babel/helpers@npm:^7.29.17":
-  version: 7.29.17
-  resolution: "@babel/helpers@npm:7.29.17"
+"@babel/helpers@npm:^7.29.19":
+  version: 7.29.19
+  resolution: "@babel/helpers@npm:7.29.19"
   dependencies:
     "@babel/template": "npm:^7.29.17"
-    "@babel/types": "npm:^7.29.17"
-  checksum: 10c0/f055118311dbad744ab505dd300c6f449295320e6ef62c72c11d8e7041b57784dfa7f9753ae2b079ab7cc18be4f84b51cc0e5dc99c379c754cc01f772721477b
+    "@babel/types": "npm:^7.29.18"
+  checksum: 10c0/ae6139255ec95097c0b5601ae6232cace326d658c2e017cb28167a8e3cf2995e0e608b56b0300c0a23ca5ad2e4eba14d82ca2255a9651c5c6e7c0da4e251ca43
   languageName: node
   linkType: hard
 
-"@babel/parser@npm:^7.1.0, @babel/parser@npm:^7.14.7, @babel/parser@npm:^7.20.7, @babel/parser@npm:^7.23.9, @babel/parser@npm:^7.24.4, @babel/parser@npm:^7.26.7, @babel/parser@npm:^7.29.0, @babel/parser@npm:^7.29.17, @babel/parser@npm:^7.29.18, @babel/parser@npm:^7.29.2, @babel/parser@npm:^7.29.9":
-  version: 7.29.18
-  resolution: "@babel/parser@npm:7.29.18"
+"@babel/parser@npm:^7.1.0, @babel/parser@npm:^7.14.7, @babel/parser@npm:^7.20.7, @babel/parser@npm:^7.23.9, @babel/parser@npm:^7.24.4, @babel/parser@npm:^7.26.7, @babel/parser@npm:^7.29.0, @babel/parser@npm:^7.29.17, @babel/parser@npm:^7.29.18, @babel/parser@npm:^7.29.19, @babel/parser@npm:^7.29.2, @babel/parser@npm:^7.29.9":
+  version: 7.29.19
+  resolution: "@babel/parser@npm:7.29.19"
   dependencies:
     "@babel/types": "npm:^7.29.18"
   bin:
     parser: bin/babel-parser.js
-  checksum: 10c0/61e0ee13ccecee2c3c547ad71f889c205f37a97c434fa5364470ac007e224ea25d8097e5c03cdea2eca470dbef88ec56633b331f655122aab34ddfcccc9dc6fb
+  checksum: 10c0/2fe8e1027fa3b16afa9eb5d505b7968b91af150c6cb820ecf2dac4f8d68ea8574b815e0df172ef90b416667f3aed8ad8338cbe045d1db0422bcd58ae27b7713c
   languageName: node
   linkType: hard
 
@@ -1421,9 +1421,9 @@ __metadata:
   linkType: hard
 
 "@babel/runtime@npm:^7.25.0, @babel/runtime@npm:^7.28.4":
-  version: 7.29.17
-  resolution: "@babel/runtime@npm:7.29.17"
-  checksum: 10c0/c56bdfd05d0316cc801f289dcae66d610e27993c5fc79f37e94d2a99c3b43312473fdc7e9f595b6e1201eb5d7398c8c614bd3bb7ff8c696ab0b5c7ecbeebcab2
+  version: 7.29.19
+  resolution: "@babel/runtime@npm:7.29.19"
+  checksum: 10c0/c14c0706ebb0fc3047cd82ae1a1c3084d4e9a19af5df7fb7fd3d94db3382feb6f466dc13de4bfea5aa39603faabefd694ef55cb1478078ad319612ccf89fb527
   languageName: node
   linkType: hard
 
@@ -1839,7 +1839,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@grafana/faro-demo-react-native@workspace:demo"
   dependencies:
-    "@babel/core": "npm:7.29.17"
+    "@babel/core": "npm:7.29.19"
     "@babel/preset-env": "npm:7.29.17"
     "@babel/runtime": "npm:^7.28.4"
     "@grafana/faro-react-native": "link:../packages/react-native"
@@ -1897,7 +1897,7 @@ __metadata:
     "@opentelemetry/sdk-trace-base": "npm:^2.9.0"
     "@opentelemetry/sdk-trace-web": "npm:^2.9.0"
     "@opentelemetry/semantic-conventions": "npm:^1.43.0"
-    "@types/node": "npm:24.19.4"
+    "@types/node": "npm:24.19.5"
   peerDependencies:
     react-native: ">=0.70.0"
   languageName: unknown
@@ -1915,7 +1915,7 @@ __metadata:
   dependencies:
     "@grafana/faro-core": "npm:^2.8.2"
     "@react-native-async-storage/async-storage": "npm:^1.21.0"
-    "@types/node": "npm:24.19.4"
+    "@types/node": "npm:24.19.5"
     "@types/react": "npm:19.3.3"
     "@types/react-test-renderer": "npm:19.3.1"
     react-native-device-info: "npm:^15.0.2"
@@ -4639,12 +4639,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/node@npm:24.19.4":
-  version: 24.19.4
-  resolution: "@types/node@npm:24.19.4"
+"@types/node@npm:24.19.5":
+  version: 24.19.5
+  resolution: "@types/node@npm:24.19.5"
   dependencies:
     undici-types: "npm:>=7.24.0 <7.24.7"
-  checksum: 10c0/3fce002ce5d6baa78be1b03f24ef676a12d14ef22a600ad07e78308d10ae62fb10d8ac18a67bcdcdd631a6f1de2129cb9e0c1d2badab85e36fc075d319191d99
+  checksum: 10c0/3f58465bcb7d413f0d1677a1d32b42a786e4649d02f0aeea185ba99b7cdfa881c1f491121ed05c57df1372249a26428a55d0f647fe60d6faacb394b659ce969a
   languageName: node
   linkType: hard
 
@@ -7752,7 +7752,7 @@ __metadata:
     npm-run-all2: "npm:9.1.0"
     prettier: "npm:3.10.2"
     react-native: "npm:0.88.1"
-    rimraf: "npm:6.1.4"
+    rimraf: "npm:6.1.5"
     ts-jest: "npm:29.4.15"
     ts-node: "npm:10.9.2"
     typescript: "npm:6.0.3"
@@ -8314,6 +8314,16 @@ __metadata:
     minipass: "npm:^7.1.3"
     path-scurry: "npm:^3.0.0"
   checksum: 10c0/61f17b5cdf8dc26d3e6a5d98a407bf97fcec862fb6c1fb06c3531b348a309431f6c9c1622ce499dee13ecf454e92a06507139f5e14ddad53caadd3ff7c0ed4ac
+  languageName: node
+  linkType: hard
+
+"glob@npm:^15.0.3":
+  version: 15.0.3
+  resolution: "glob@npm:15.0.3"
+  dependencies:
+    minimatch: "npm:^11.0.12"
+    path-scurry: "npm:^4.1.0"
+  checksum: 10c0/859b5a5e2d5d45528628feac59f018e3fbc92d140e2c8efe4e7f678047f141e294a2a39d9bfb1f4ba9bc6775a11d54336782ddd2fd1ad8a6e40ed95f1410de6c
   languageName: node
   linkType: hard
 
@@ -11200,13 +11210,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"minimatch@npm:11.0.12, minimatch@npm:^11.0.1, minimatch@npm:^11.0.2, minimatch@npm:^11.0.5, minimatch@npm:^11.0.8, minimatch@npm:^11.0.9, minimatch@npm:~11.0.9":
-  version: 11.0.12
-  resolution: "minimatch@npm:11.0.12"
+"minimatch@npm:11.0.13, minimatch@npm:^11.0.1, minimatch@npm:^11.0.12, minimatch@npm:^11.0.2, minimatch@npm:^11.0.5, minimatch@npm:^11.0.8, minimatch@npm:^11.0.9, minimatch@npm:~11.0.9":
+  version: 11.0.13
+  resolution: "minimatch@npm:11.0.13"
   dependencies:
     "@isaacs/nonrecursive-glob-match": "npm:^1.1.0"
     brace-expansion: "npm:^5.0.12"
-  checksum: 10c0/b223b4a53e35af58dff361c277abcdda8ad78333c30fb15944337322d8eb383075b90047bdbac42932212a79eec4fc4d214b2f639012e50741c8a5ae4b7a1a39
+  checksum: 10c0/4f6e8c5f2a0832c24827452e30006566542ee799146badf286fb15981ba2569d215c42cf975514730b93328a13a172c24d1a6362af3ae09244899efc6edfe308
   languageName: node
   linkType: hard
 
@@ -12324,6 +12334,13 @@ __metadata:
   languageName: node
   linkType: hard
 
+"path-scurry@npm:^4.1.0":
+  version: 4.1.1
+  resolution: "path-scurry@npm:4.1.1"
+  checksum: 10c0/0312241264dae2e86a7c8a5be4d242d083eb13874f424c8d3567934484a218126f7afee88b7fa03c8e79a5f5a7e57530dd5adf473597e9dec1bff30519f88b74
+  languageName: node
+  linkType: hard
+
 "picocolors@npm:1.1.1, picocolors@npm:^1.1.1":
   version: 1.1.1
   resolution: "picocolors@npm:1.1.1"
@@ -13152,15 +13169,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"rimraf@npm:6.1.4":
-  version: 6.1.4
-  resolution: "rimraf@npm:6.1.4"
+"rimraf@npm:6.1.5":
+  version: 6.1.5
+  resolution: "rimraf@npm:6.1.5"
   dependencies:
-    glob: "npm:^14.0.3"
+    glob: "npm:^15.0.3"
     package-json-from-dist: "npm:^1.0.1"
   bin:
     rimraf: dist/esm/bin.mjs
-  checksum: 10c0/ccad0545c95a76aebe3b1120bc87b2fbc724c81ead08986dce56f28b6579db50a17b557dc813ed2e0f69915e6c2bbf667d294fec8215fc41902d0edd10ad6fbf
+  checksum: 10c0/fdc2cc99c629cb195bbc098f920e608394d37663bddca4100a3b3b6e2be4b838b8711a40433d8f0cf3243d0bcbfbc55d5815ef27082535029c71680292afdf3b
   languageName: node
   linkType: hard
 
