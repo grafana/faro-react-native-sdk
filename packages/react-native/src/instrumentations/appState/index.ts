@@ -4,6 +4,8 @@ import { BaseInstrumentation, dateNow, VERSION } from '@grafana/faro-core';
 
 import { pushWithoutBatching } from '../../transports/pushWithoutBatching';
 
+import { setNativeLifecycleRunning } from './nativeLifecycle';
+
 /** The OpenTelemetry app lifecycle event. */
 export const EVENT_APP_LIFECYCLE = 'device.app.lifecycle';
 
@@ -89,6 +91,7 @@ export class AppStateInstrumentation extends BaseInstrumentation {
   private lifecycleSubscription: ReturnType<NativeEventEmitter['addListener']> | undefined;
   private lifecycleModule: LifecycleNativeModule | undefined;
   private lastLifecycleState: string | undefined;
+  private nativeLifecycleRunning = false;
 
   initialize(): void {
     const initialState = AppState.currentState;
@@ -124,6 +127,8 @@ export class AppStateInstrumentation extends BaseInstrumentation {
       });
       this.lifecycleModule = nativeModule;
       nativeModule.startAppLifecycle();
+      this.nativeLifecycleRunning = true;
+      setNativeLifecycleRunning(true);
     } catch (error) {
       this.logError('Failed to start app lifecycle events', error);
     }
@@ -243,6 +248,11 @@ export class AppStateInstrumentation extends BaseInstrumentation {
         this.logDebug('Failed to stop app lifecycle events', { error });
       }
       this.lifecycleModule = undefined;
+    }
+
+    if (this.nativeLifecycleRunning) {
+      this.nativeLifecycleRunning = false;
+      setNativeLifecycleRunning(false);
     }
   }
 

@@ -13,6 +13,7 @@ import {
   isStartingStateLifecycleEvent,
   NATIVE_APP_LIFECYCLE_EVENT,
 } from './index';
+import { isNativeLifecycleRunning } from './nativeLifecycle';
 
 type NativeListener = (change: unknown) => void;
 
@@ -67,6 +68,9 @@ function lifecycleEvents(transport: MockTransport): EventEvent[] {
     .map((item) => item.payload);
 }
 
+// Unpatched after each test, so the native lifecycle mark doesn't leak into the next one.
+const setUpInstrumentations: AppStateInstrumentation[] = [];
+
 function setup(batching?: Parameters<typeof mockConfig>[0]['batching']) {
   const transport = new MockTransport();
   const { config } = initializeFaro(
@@ -77,11 +81,16 @@ function setup(batching?: Parameters<typeof mockConfig>[0]['batching']) {
     })
   );
   const instrumentation = config.instrumentations?.[0] as AppStateInstrumentation;
+  setUpInstrumentations.push(instrumentation);
   return { transport, instrumentation };
 }
 
 describe('AppStateInstrumentation', () => {
   let appStateListeners: Array<(state: string) => void> = [];
+
+  afterEach(() => {
+    setUpInstrumentations.splice(0).forEach((instrumentation) => instrumentation.unpatch());
+  });
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -148,6 +157,28 @@ describe('AppStateInstrumentation', () => {
 
       expect(() => setup()).not.toThrow();
       expect(NativeEventEmitter).not.toHaveBeenCalled();
+      expect(isNativeLifecycleRunning()).toBe(false);
+    });
+
+    it('marks native lifecycle as running from start until unpatch', () => {
+      expect(isNativeLifecycleRunning()).toBe(false);
+      const { instrumentation } = setup();
+
+      expect(isNativeLifecycleRunning()).toBe(true);
+      instrumentation.unpatch();
+      instrumentation.unpatch();
+      expect(isNativeLifecycleRunning()).toBe(false);
+    });
+
+    it('does not mark native lifecycle as running when starting it fails', () => {
+      nativeModule().startAppLifecycle.mockImplementation(() => {
+        throw new Error('not linked');
+      });
+      const { instrumentation } = setup();
+
+      expect(isNativeLifecycleRunning()).toBe(false);
+      instrumentation.unpatch();
+      expect(isNativeLifecycleRunning()).toBe(false);
     });
   });
 
