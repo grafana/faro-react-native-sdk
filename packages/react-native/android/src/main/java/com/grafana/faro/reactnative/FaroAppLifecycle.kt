@@ -23,7 +23,9 @@ internal data class AppLifecycleChange(val state: String, val timestampMs: Doubl
  *
  * It counts started activities, so a permission dialog or a translucent activity on top (which only
  * pause the activity) is not a change. A stop whose activity is changing configurations (rotation)
- * is not counted, because the new instance starts right after it.
+ * is not counted, because the new instance starts right after it. A tracker started late counts one
+ * started activity it has no reference to, and counts each activity started before it by reference
+ * once that activity pauses or resumes.
  *
  * Emits the starting state once, then each change. A value that repeats the last one emitted in
  * this process sends nothing. Each change is at least 1 ms after the previous one, so changes in the
@@ -79,13 +81,22 @@ internal class AppLifecycleTracker(
     }
 
     fun onActivityStarted(activity: Any) {
-        // The process can report itself visible just before its first activity starts. Whether the
-        // missed activity is this one or an earlier one, this start is now the one counted: an earlier
-        // one is covered by it and stops (unknown stops are ignored once nothing is untracked).
+        // The process can report itself visible just before its first activity starts, or while no
+        // activity of it is started, so this start may be the missed one. A missed activity that this
+        // one opens over paused first, so it is already counted by reference (see onActivityPausedOrResumed).
         untrackedStarted = 0
         started.add(activity)
         hasBeenVisible = true
         if (isStarted) record(currentState)
+    }
+
+    /**
+     * Only a started activity pauses or resumes, so one this tracker didn't see start was started
+     * before it: it is counted by reference from now on, until it stops, and takes the place of the
+     * activity counted without a reference while there is one. Nothing is sent: it was started all along.
+     */
+    fun onActivityPausedOrResumed(activity: Any) {
+        if (started.add(activity) && untrackedStarted > 0) untrackedStarted -= 1
     }
 
     fun onActivityStopped(activity: Any, isChangingConfigurations: Boolean) {
@@ -231,9 +242,11 @@ internal object FaroAppLifecycle : Application.ActivityLifecycleCallbacks {
     override fun onActivityStopped(activity: Activity) =
         tracker.onActivityStopped(activity, activity.isChangingConfigurations)
 
+    override fun onActivityResumed(activity: Activity) = tracker.onActivityPausedOrResumed(activity)
+
+    override fun onActivityPaused(activity: Activity) = tracker.onActivityPausedOrResumed(activity)
+
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
-    override fun onActivityResumed(activity: Activity) = Unit
-    override fun onActivityPaused(activity: Activity) = Unit
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
     override fun onActivityDestroyed(activity: Activity) = Unit
 }

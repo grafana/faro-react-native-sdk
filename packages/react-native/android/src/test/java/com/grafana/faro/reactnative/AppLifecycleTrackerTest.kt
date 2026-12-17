@@ -119,6 +119,64 @@ class AppLifecycleTrackerTest {
     }
 
     @Test
+    fun lateStartWhileVisible_theMissedActivityIsCountedUntilItStops() {
+        tracker.start(visibleNow = true, startedActivity = null, hadActivity = false)
+        // A translucent activity opens over the missed one, which pauses but doesn't stop, then closes.
+        tracker.onActivityPausedOrResumed("main")
+        tracker.onActivityStarted("dialog")
+        tracker.onActivityPausedOrResumed("dialog")
+        tracker.onActivityPausedOrResumed("dialog")
+        tracker.onActivityPausedOrResumed("main")
+        tracker.onActivityStopped("dialog", isChangingConfigurations = false)
+
+        assertEquals(listOf("foreground"), states())
+
+        tracker.onActivityPausedOrResumed("main")
+        tracker.onActivityStopped("main", isChangingConfigurations = false)
+
+        assertEquals(listOf("foreground", "background"), states())
+    }
+
+    @Test
+    fun lateStartWhileVisible_theMissedActivityRotatesThenLeaves() {
+        tracker.start(visibleNow = true, startedActivity = null, hadActivity = false)
+        tracker.onActivityPausedOrResumed("old")
+        tracker.onActivityStopped("old", isChangingConfigurations = true)
+        tracker.onActivityStarted("new")
+        tracker.onActivityPausedOrResumed("new")
+        tracker.onActivityStopped("new", isChangingConfigurations = false)
+
+        assertEquals(listOf("foreground", "background"), states())
+    }
+
+    @Test
+    fun lateStartWhileVisible_twoMissedActivitiesAreBothCountedOnceTheyShowUp() {
+        // Registered while a translucent activity was already open over the main one: both are
+        // started, and the late start counts one.
+        tracker.start(visibleNow = true, startedActivity = null, hadActivity = false)
+        tracker.onActivityPausedOrResumed("dialog")
+        tracker.onActivityPausedOrResumed("main")
+        tracker.onActivityStopped("dialog", isChangingConfigurations = false)
+
+        assertEquals(listOf("foreground"), states())
+
+        tracker.onActivityPausedOrResumed("main")
+        tracker.onActivityStopped("main", isChangingConfigurations = false)
+
+        assertEquals(listOf("foreground", "background"), states())
+    }
+
+    @Test
+    fun takingTheReferenceOfAnUnseenActivitySendsNothing() {
+        tracker.start(visibleNow = true, startedActivity = null, hadActivity = false)
+        tracker.onActivityPausedOrResumed("dialog")
+        tracker.onActivityPausedOrResumed("main")
+
+        assertEquals(listOf("foreground"), states())
+        assertEquals("foreground", tracker.currentState)
+    }
+
+    @Test
     fun lateStartWithKnownActivity_tracksIt() {
         tracker.start(visibleNow = true, startedActivity = "main", hadActivity = true)
         tracker.onActivityStarted("main")
