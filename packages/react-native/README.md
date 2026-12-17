@@ -1094,7 +1094,8 @@ The states are read from the platform in native code, not from React Native's `A
 - On Android, a permission dialog, the notification shade or a rotation is not a change: the app stays visible.
 - Only `foreground` counts as meaningful session activity, and it is the return to the app: while the native module runs, React Native's `AppState` changing from `background` to `active` is not. The other values don't extend a session.
 - On Android a content provider starts observing before `Application.onCreate`, so a cold start sends `created`, then `foreground`. Without it (removed with `tools:node="remove"`), the starting state is derived when the SDK starts: `foreground` if an activity is started then. If the SDK can't tell `created` from `background`, it sends no starting state, and the first change is the first event.
-- `background` and `terminate` skip the batching queue and are sent right away. Delivery before the app is suspended or killed is still best effort, and `terminate` is usually lost because iOS doesn't call `willTerminate` for a suspended app.
+- `background` and `terminate` skip the batching queue and are sent right away. Delivery before the app is suspended or killed is still best effort, and `terminate` is usually lost because iOS doesn't call `willTerminate` for a suspended app. With batching on, an earlier state still in the queue, such as `inactive`, can arrive after them. Their timestamps keep the order.
+- An open user action doesn't hold lifecycle events or link them to itself, since they describe the app.
 - Other platforms send nothing.
 
 **Migration:** earlier versions sent `app_lifecycle_changed` with `fromState`, `toState`, `duration` and `timestamp` in React Native `AppState` names. That event is no longer sent. Update dashboards and alerts that query it.

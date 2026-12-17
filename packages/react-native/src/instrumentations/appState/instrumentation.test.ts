@@ -73,7 +73,7 @@ const setUpInstrumentations: AppStateInstrumentation[] = [];
 
 function setup(batching?: Parameters<typeof mockConfig>[0]['batching']) {
   const transport = new MockTransport();
-  const { config } = initializeFaro(
+  const { api, config } = initializeFaro(
     mockConfig({
       transports: [transport],
       instrumentations: [new AppStateInstrumentation()],
@@ -82,7 +82,7 @@ function setup(batching?: Parameters<typeof mockConfig>[0]['batching']) {
   );
   const instrumentation = config.instrumentations?.[0] as AppStateInstrumentation;
   setUpInstrumentations.push(instrumentation);
-  return { transport, instrumentation };
+  return { api, transport, instrumentation };
 }
 
 describe('AppStateInstrumentation', () => {
@@ -269,6 +269,37 @@ describe('AppStateInstrumentation', () => {
       }
     });
 
+    it('sends background and terminate at once during an open user action', () => {
+      jest.useFakeTimers();
+      try {
+        const { api, transport } = setup({ enabled: true, sendTimeout: 10_000, itemLimit: 50 });
+        const action = api.startUserAction('open-link');
+        expect(action).toBeDefined();
+
+        emitNative('background');
+        emitNative('terminate');
+        expect(lifecycleEvents(transport).map((event) => event.attributes?.[IOS_APP_STATE_ATTRIBUTE])).toEqual([
+          'background',
+          'terminate',
+        ]);
+        // They describe the app, so they aren't linked to the action.
+        expect(lifecycleEvents(transport).every((event) => !('action' in event))).toBe(true);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('does not hold other states for an open user action', () => {
+      const { api, transport } = setup();
+      api.startUserAction('tap');
+
+      emitNative('inactive');
+      expect(lifecycleEvents(transport).map((event) => event.attributes?.[IOS_APP_STATE_ATTRIBUTE])).toEqual([
+        'inactive',
+      ]);
+      expect('action' in (lifecycleEvents(transport)[0] ?? {})).toBe(false);
+    });
+
     it('no longer sends app_lifecycle_changed', () => {
       const { transport } = setup();
 
@@ -320,6 +351,17 @@ describe('AppStateInstrumentation', () => {
       expect(isStartingStateLifecycleEvent(items[0]?.payload)).toBe(true);
       expect((items[0]?.payload as EventEvent).attributes).toEqual({ [ANDROID_APP_STATE_ATTRIBUTE]: 'foreground' });
       expect(JSON.stringify(items[0])).not.toMatch(/starting/i);
+    });
+
+    it('keeps a starting foreground out of session activity during an open user action', () => {
+      const { api, transport } = setup();
+      api.startUserAction('tap');
+
+      emitNative('foreground', Date.now(), true);
+
+      const items = transport.items.filter((item) => item.type === 'event');
+      expect(items.map((item) => classifySessionActivity(item))).toEqual([SessionActivityKind.Passive]);
+      expect(isStartingStateLifecycleEvent(items[0]?.payload)).toBe(true);
     });
 
     it('reports the last value sent', () => {

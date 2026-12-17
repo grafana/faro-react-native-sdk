@@ -1,6 +1,15 @@
 import { AppState, type AppStateStatus, NativeEventEmitter, NativeModules, Platform } from 'react-native';
 
-import { BaseInstrumentation, dateNow, VERSION } from '@grafana/faro-core';
+import {
+  BaseInstrumentation,
+  captureMetas,
+  dateNow,
+  getCurrentTimestamp,
+  stringifyObjectValues,
+  TransportItemType,
+  VERSION,
+} from '@grafana/faro-core';
+import type { EventEvent, TransportItem } from '@grafana/faro-core';
 
 import { pushWithoutBatching } from '../../transports/pushWithoutBatching';
 
@@ -78,6 +87,9 @@ function lifecyclePlatform(): { attribute: string; states: readonly string[] } |
  * The first event is the state the app was in when native observation started, then one per change;
  * a value that repeats the last one sends nothing. Other platforms send nothing.
  *
+ * The events describe the app, not a user action: an open user action doesn't hold them or link them
+ * to itself. `background` and `terminate` also skip the batching queue.
+ *
  * `getCurrentState()`, `isActive()`, `isBackground()` and `getCurrentStateDuration()` still report
  * React Native's `AppState`.
  */
@@ -151,17 +163,27 @@ export class AppStateInstrumentation extends BaseInstrumentation {
 
     const isStartingState = change?.isStartingState === true;
 
-    const pushLifecycleEvent = () =>
-      this.api.pushEvent(EVENT_APP_LIFECYCLE, { [platform.attribute]: state }, undefined, {
-        skipDedupe: true,
-        timestampOverwriteMs: timestamp,
-        customPayloadTransformer: (payload) => {
-          if (isStartingState) {
-            startingStatePayloads.add(payload);
-          }
-          return payload;
-        },
-      });
+    // Not through `pushEvent`: faro-core holds an event pushed during an open user action until the
+    // action ends, then sends a copy linked to it. A suspended app doesn't end the action, and the copy
+    // loses the starting-state mark.
+    const pushLifecycleEvent = () => {
+      const payload: EventEvent = {
+        name: EVENT_APP_LIFECYCLE,
+        domain: this.config.eventDomain,
+        attributes: stringifyObjectValues({ [platform.attribute]: state }),
+        timestamp: timestamp !== undefined ? new Date(timestamp).toISOString() : getCurrentTimestamp(),
+        trace: this.api.getTraceContext(),
+      };
+      if (isStartingState) {
+        startingStatePayloads.add(payload);
+      }
+      const item: TransportItem<EventEvent> = {
+        type: TransportItemType.EVENT,
+        payload,
+        meta: captureMetas(this.metas),
+      };
+      this.transports.execute(item);
+    };
 
     if (SENT_AT_ONCE_STATES.includes(state)) {
       // The app can be suspended or killed before the next batch flush, and faro-core only
