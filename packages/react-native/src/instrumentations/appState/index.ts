@@ -13,7 +13,7 @@ import type { EventEvent, TransportItem } from '@grafana/faro-core';
 
 import { pushWithoutBatching } from '../../transports/pushWithoutBatching';
 
-import { setNativeLifecycleRunning } from './nativeLifecycle';
+import { isNativeLifecycleRunning, setNativeLifecycleRunning } from './nativeLifecycle';
 
 /** The OpenTelemetry app lifecycle event. */
 export const EVENT_APP_LIFECYCLE = 'device.app.lifecycle';
@@ -263,18 +263,21 @@ export class AppStateInstrumentation extends BaseInstrumentation {
       this.lifecycleSubscription = undefined;
     }
 
-    if (this.lifecycleModule) {
-      try {
-        this.lifecycleModule.stopAppLifecycle?.();
-      } catch (error) {
-        this.logDebug('Failed to stop app lifecycle events', { error });
-      }
-      this.lifecycleModule = undefined;
-    }
-
     if (this.nativeLifecycleRunning) {
       this.nativeLifecycleRunning = false;
       setNativeLifecycleRunning(false);
+    }
+
+    if (this.lifecycleModule) {
+      // Every instance in this JavaScript runtime shares the native delivery, so the last one stops it.
+      if (!isNativeLifecycleRunning()) {
+        try {
+          this.lifecycleModule.stopAppLifecycle?.();
+        } catch (error) {
+          this.logDebug('Failed to stop app lifecycle events', { error });
+        }
+      }
+      this.lifecycleModule = undefined;
     }
   }
 

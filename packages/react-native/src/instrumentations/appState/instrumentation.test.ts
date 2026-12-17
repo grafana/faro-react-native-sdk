@@ -432,6 +432,26 @@ describe('AppStateInstrumentation', () => {
       expect(nativeModule().stopAppLifecycle).toHaveBeenCalledTimes(1);
     });
 
+    it('keeps native delivery running until the last instance is unpatched', () => {
+      const first = setup();
+      const second = setup();
+
+      first.instrumentation.unpatch();
+
+      expect(nativeModule().stopAppLifecycle).not.toHaveBeenCalled();
+      expect(isNativeLifecycleRunning()).toBe(true);
+      emitNative('background');
+      expect(lifecycleEvents(first.transport)).toHaveLength(0);
+      expect(lifecycleEvents(second.transport).map((event) => event.attributes?.[IOS_APP_STATE_ATTRIBUTE])).toEqual([
+        'background',
+      ]);
+
+      second.instrumentation.unpatch();
+
+      expect(nativeModule().stopAppLifecycle).toHaveBeenCalledTimes(1);
+      expect(isNativeLifecycleRunning()).toBe(false);
+    });
+
     it('should handle unpatch when no listener is registered', () => {
       const instrumentation = new AppStateInstrumentation();
       expect(() => instrumentation.unpatch()).not.toThrow();

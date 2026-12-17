@@ -1,5 +1,6 @@
 // How many app state instrumentations have native lifecycle delivery running. While one has, its
 // `foreground` event is the session return, so the session managers don't treat `AppState` as one.
+// They share the native delivery, so only the last one to stop calls `stopAppLifecycle()`.
 let runningCount = 0;
 
 /** Records that native lifecycle delivery started or stopped for one instrumentation. */
