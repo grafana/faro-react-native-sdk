@@ -1,6 +1,6 @@
 {
   "name": "@grafana/faro-react-native-tracing",
-  "version": "4.0.3",
+  "version": "4.0.4",
   "description": "Faro React Native tracing implementation with OpenTelemetry.",
   "keywords": [
     "observability",
