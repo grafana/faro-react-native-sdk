@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.2.1](https://github.com/grafana/faro-react-native-sdk/compare/faro-react-native-v2.2.0...faro-react-native-v2.2.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **android:** keep compileSdkVersion floor of 34 ([21b0425](https://github.com/grafana/faro-react-native-sdk/commit/21b04257d8ff3cd6dfd700493b32dac3a3db2a77))
+* **deps:** update npm-dependencies ([77a209a](https://github.com/grafana/faro-react-native-sdk/commit/77a209ad0311c1345c1db075b98b38bd97149178))
+* **react-native:** stop waiting for a warm start frame after a minute ([#335](https://github.com/grafana/faro-react-native-sdk/issues/335)) ([fd6f89d](https://github.com/grafana/faro-react-native-sdk/commit/fd6f89d0d3a4b05a9098da571c47e920409db480))
+
 ## [2.2.0](https://github.com/grafana/faro-react-native-sdk/compare/faro-react-native-v2.1.0...faro-react-native-v2.2.0) (2026-12-15)
 
 ### Features
