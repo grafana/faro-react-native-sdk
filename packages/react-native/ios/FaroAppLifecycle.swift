@@ -10,6 +10,9 @@ import UIKit
 /// `UIApplication.shared` exists, so the starting state is then read on
 /// `didFinishLaunchingNotification`. Nothing is observed in an app extension.
 ///
+/// An app that is inactive when the state is read, as an app without scenes is at launch, has no
+/// starting state: its first event is the next change. A scene-based app reads `background` at launch.
+///
 /// One event is kept for the starting state, then one per change. A notification that repeats the
 /// last state kept in this process sends nothing. Changes are kept until JavaScript attaches a sink,
 /// then delivered in order with the time they were observed (epoch milliseconds), at least 1 ms
@@ -114,10 +117,17 @@ public final class FaroAppLifecycle: NSObject {
         guard let application = UIApplication.value(forKeyPath: #keyPath(UIApplication.shared)) as? UIApplication else {
             return nil
         }
-        switch application.applicationState {
+        return startingState(for: application.applicationState)
+    }
+
+    /// Only `active` and `background` are starting states. `inactive` means `willResignActive`, so an
+    /// inactive app, such as an app without scenes at launch, gets none, and its next change is its
+    /// first event.
+    static func startingState(for state: UIApplication.State) -> String? {
+        switch state {
         case .active: return "active"
-        case .inactive: return "inactive"
         case .background: return "background"
+        case .inactive: return nil
         @unknown default: return nil
         }
     }

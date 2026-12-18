@@ -1090,7 +1090,8 @@ The states are read from the platform in native code, not from React Native's `A
 }
 ```
 
-- The first event in each process is the state the app was in when native observation started, then one event per change. A repeated value sends nothing.
+- The first event in each process is the starting state, when there is one: the state the app was in when native observation started. Then one event per change. A repeated value sends nothing.
+- On iOS the starting state is `active` or `background`. `inactive` always means `willResignActive`, so an app that is inactive when the state is read sends no starting state, and its next change is the first event. A foreground cold start of a scene-based app sends `background`, then `foreground`, `active`. An app without scenes is inactive at launch, so it sends no starting state, then `active`.
 - On Android, a permission dialog, the notification shade or a rotation is not a change: the app stays visible.
 - Only `foreground` counts as meaningful session activity, and it is the return to the app: while the native module runs, React Native's `AppState` changing from `background` to `active` is not. The other values don't extend a session.
 - On Android a content provider starts observing before `Application.onCreate`, so a cold start sends `created`, then `foreground`. Without it (removed with `tools:node="remove"`), the starting state is derived when the SDK starts: `foreground` if an activity is started then. If the SDK can't tell `created` from `background`, it sends no starting state, and the first change is the first event.

@@ -84,8 +84,8 @@ function lifecyclePlatform(): { attribute: string; states: readonly string[] } |
  * `android.app.state` on Android. The states come from the native module, not from React Native's
  * `AppState`: the five `UIApplication` notifications on iOS, and process visibility (a count of
  * started activities) on Android. Each event carries the time the native code observed the change.
- * The first event is the state the app was in when native observation started, then one per change;
- * a value that repeats the last one sends nothing. Other platforms send nothing.
+ * The first event is the starting state, when there is one: the state the app was in when native
+ * observation started. Then one event per change; a value that repeats the last one sends nothing. Other platforms send nothing.
  *
  * The events describe the app, not a user action: an open user action doesn't hold them or link them
  * to itself. `background` and `terminate` also skip the batching queue.
