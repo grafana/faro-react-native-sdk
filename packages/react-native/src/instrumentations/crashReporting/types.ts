@@ -10,6 +10,10 @@ export interface CrashReport {
   processName?: string;
   pid?: number;
   importance?: number;
+  // Android: `ANRTracker` for a watchdog ANR that an earlier process saved but did not deliver.
+  source?: string;
+  // Android watchdog ANR: the detection threshold in milliseconds.
+  duration?: number;
   // iOS-specific fields
   reason?: string; // Signal name (e.g., 'SIGSEGV')
   status?: number; // Exit status code

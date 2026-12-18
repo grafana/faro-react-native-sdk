@@ -1,3 +1,4 @@
+import { signalName } from '../signalName';
 import type { CrashReport } from '../types';
 
 import type { ParsedIosCrashTrace } from './parseIosCrashTrace';
@@ -48,6 +49,23 @@ export function resolveCrashErrorMessage(crash: CrashReport, parsedTrace: Parsed
 
   // Final fallback: format with signal name, description, and status
   return buildFallbackCrashMessage(crash);
+}
+
+const UNCAUGHT_EXCEPTION_DESCRIPTION = /^Uncaught exception '(.+?)':/;
+
+/**
+ * Exception `type` for a PLCrashReporter crash report: the exception name, then the signal name,
+ * then `Error`.
+ */
+export function resolveCrashType(crash: CrashReport, parsedTrace: ParsedIosCrashTrace | null): string {
+  const exceptionName =
+    parsedTrace?.exceptionName?.trim() || crash.description?.trim().match(UNCAUGHT_EXCEPTION_DESCRIPTION)?.[1];
+  if (exceptionName) {
+    return exceptionName;
+  }
+
+  // Native code sends the signal name as `reason`, and as `SIGSEGV (11)` in `signal`.
+  return signalName(parsedTrace?.signalName) ?? signalName(crash.reason) ?? signalName(crash.signal) ?? 'Error';
 }
 
 /**

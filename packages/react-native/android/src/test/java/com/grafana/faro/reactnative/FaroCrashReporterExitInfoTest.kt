@@ -109,6 +109,186 @@ class FaroCrashReporterExitInfoTest {
         assertEquals(0L, trace.bytesRead + companionTrace.bytesRead)
     }
 
+    @Test
+    fun reportsALowMemoryKillOfAnAppInUseWithoutATraceOrDescription() {
+        addOsKillExit(
+            reason = ApplicationExitInfo.REASON_LOW_MEMORY,
+            importance = ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND,
+        )
+
+        val report = singleReport()
+
+        assertEquals("LOW_MEMORY", report.getString("reason"))
+        assertEquals(ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND, report.getInt("importance"))
+        assertFalse(report.has("trace"))
+    }
+
+    @Test
+    fun reportsAnExcessiveResourceUsageKillOfAPerceptibleApp() {
+        addOsKillExit(
+            reason = ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE,
+            importance = ActivityManager.RunningAppProcessInfo.IMPORTANCE_PERCEPTIBLE,
+        )
+
+        assertEquals("EXCESSIVE_RESOURCE_USAGE", singleReport().getString("reason"))
+    }
+
+    @Test
+    fun skipsAndAcknowledgesAnOsKillOfAnAppThatWasNotInUse() {
+        for (reason in listOf(ApplicationExitInfo.REASON_LOW_MEMORY, ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE)) {
+            for (importance in listOf(
+                ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE,
+                ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED,
+            )) {
+                val timestamp = crashTimestampMs - reason * 1_000L - importance
+                // A description would make the exit reportable if importance were not checked.
+                addOsKillExit(reason = reason, importance = importance, timestamp = timestamp, description = "low memory")
+            }
+        }
+
+        assertNull(FaroCrashReporter.getCrashReports(context, nowMs))
+        val reportId = FaroCrashIds.reportId(
+            packageName = context.packageName,
+            timestampMs = crashTimestampMs - ApplicationExitInfo.REASON_LOW_MEMORY * 1_000L -
+                ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED,
+            pid = pid,
+            processName = context.packageName,
+        )
+        assertTrue(FaroCrashSessionStore.isReportAcknowledged(context, reportId, nowMs))
+    }
+
+    @Test
+    fun reportsAnAnrExitWithoutATrace() {
+        addAnrExit(trace = null)
+
+        val report = singleReport()
+
+        assertEquals("ANR", report.getString("reason"))
+        assertEquals(crashTimestampMs, report.getLong("timestamp"))
+        assertFalse(report.has("trace"))
+    }
+
+    @Test
+    fun reportsAnAnrExitWhoseTraceHasNoStackFrames() {
+        addAnrExit(trace = "----- pid 4321 at 2026-12-18 10:00:00 -----\nCmd line: com.example")
+
+        assertFalse(singleReport().has("trace"))
+    }
+
+    @Test
+    fun reportsTheMainThreadStackOfAnAnrExit() {
+        addAnrExit(
+            trace = """
+                "main" prio=5 tid=1 Blocked
+                  at com.example.MainActivity.block(MainActivity.kt:42)
+                "ReferenceQueueDaemon" prio=5 tid=6 Waiting
+                  at java.lang.Object.wait(Native method)
+            """.trimIndent(),
+            description = "Input dispatching timed out",
+        )
+
+        val report = singleReport()
+        val stack = report.getString("trace")
+
+        assertTrue(stack.contains("com.example.MainActivity.block(MainActivity.kt:42)"))
+        assertFalse(stack.contains("ReferenceQueueDaemon"))
+        assertEquals("Input dispatching timed out", report.getString("description"))
+    }
+
+    @Test
+    fun reportsAnAnrExitWithTheSessionOfTheProcessThatHung() {
+        FaroCrashSessionStore.recordSessionContext(
+            context = context,
+            sessionId = "hung-session",
+            activatedAtMs = crashTimestampMs - 1_000L,
+            isSampled = true,
+            appVersion = "1.2.3",
+            appRelease = null,
+            appBundleId = null,
+            nowMs = crashTimestampMs - 1_000L,
+            pid = pid,
+            processName = context.packageName,
+        )
+        addAnrExit(trace = null)
+
+        val report = singleReport()
+
+        assertEquals("hung-session", report.getString("sessionId"))
+        assertEquals("1.2.3", report.getString("appVersion"))
+        assertTrue(report.getString("reportId").isNotEmpty())
+    }
+
+    @Test
+    fun skipsAndAcknowledgesAnAnrExitWhoseMainThreadIsInTheCrashHandler() {
+        addAnrExit(
+            trace = """
+                "main" prio=5 tid=1 Blocked
+                  at com.grafana.faro.reactnative.FaroUncaughtExceptionHandler.uncaughtException(FaroUncaughtExceptionHandler.kt:10)
+            """.trimIndent(),
+        )
+
+        assertNull(FaroCrashReporter.getCrashReports(context, nowMs))
+        assertTrue(FaroCrashSessionStore.isReportAcknowledged(context, reportId(crashTimestampMs), nowMs))
+    }
+
+    @Test
+    fun skipsAnAnrExitThatAnOlderVersionAlreadyDelivered() {
+        context.getSharedPreferences("com.grafana.faro.anr_reporter", Context.MODE_PRIVATE)
+            .edit()
+            .putLong("last_processed_anr_timestamp", crashTimestampMs)
+            .commit()
+        addAnrExit(trace = null)
+        addAnrExit(trace = null, timestamp = crashTimestampMs + 1_000L)
+
+        assertEquals(crashTimestampMs + 1_000L, singleReport().getLong("timestamp"))
+    }
+
+    private fun addAnrExit(
+        trace: String?,
+        timestamp: Long = crashTimestampMs,
+        description: String? = null,
+    ) {
+        val builder = ApplicationExitInfoBuilder.newBuilder()
+            .setReason(ApplicationExitInfo.REASON_ANR)
+            .setTimestamp(timestamp)
+            .setPid(pid)
+            .setProcessName(context.packageName)
+        if (trace != null) {
+            builder.setTraceInputStream(ByteArrayInputStream(trace.toByteArray()))
+        }
+        if (description != null) {
+            builder.setDescription(description)
+        }
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        shadowOf(activityManager).addApplicationExitInfo(builder.build())
+    }
+
+    private fun reportId(timestampMs: Long): String = FaroCrashIds.reportId(
+        packageName = context.packageName,
+        timestampMs = timestampMs,
+        pid = pid,
+        processName = context.packageName,
+    )
+
+    private fun addOsKillExit(
+        reason: Int,
+        importance: Int,
+        timestamp: Long = crashTimestampMs,
+        description: String? = null,
+    ) {
+        val builder = ApplicationExitInfoBuilder.newBuilder()
+            .setReason(reason)
+            .setImportance(importance)
+            .setTimestamp(timestamp)
+            .setPid(pid)
+            .setProcessName(context.packageName)
+        if (description != null) {
+            builder.setDescription(description)
+        }
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        shadowOf(activityManager).addApplicationExitInfo(builder.build())
+    }
+
     private fun addNativeExit(status: Int, trace: InputStream?) {
         val builder = ApplicationExitInfoBuilder.newBuilder()
             .setReason(ApplicationExitInfo.REASON_CRASH_NATIVE)

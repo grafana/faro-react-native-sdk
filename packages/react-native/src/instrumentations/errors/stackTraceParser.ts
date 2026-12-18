@@ -1,5 +1,3 @@
-import { Platform } from 'react-native';
-
 import type { ExceptionStackFrame as StackFrame } from '@grafana/faro-core';
 
 // Declare global Hermes runtime
@@ -236,12 +234,10 @@ export function getStackFramesFromError(error: Error, options?: StackFrameParseO
 }
 
 /**
- * Get platform-specific error context
+ * Get platform-specific error context. The OS name and version are in `meta.os`.
  */
 export function getPlatformErrorContext(): Record<string, string> {
   return {
-    platform: Platform.OS,
-    platformVersion: Platform.Version?.toString() || 'unknown',
     isHermes: typeof HermesInternal !== 'undefined' ? 'true' : 'false',
   };
 }

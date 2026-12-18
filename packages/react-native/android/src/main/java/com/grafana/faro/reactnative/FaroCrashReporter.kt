@@ -22,8 +22,14 @@ import org.json.JSONObject
  * ## Supported Exit Reasons
  * - REASON_CRASH: Java/Kotlin exception crash
  * - REASON_CRASH_NATIVE: Native (NDK) crash
- * - REASON_LOW_MEMORY: Killed due to low memory
- * - REASON_EXCESSIVE_RESOURCE_USAGE: Killed due to excessive resource usage
+ * - REASON_ANR: The OS ended the app after an ANR, with the main-thread stack when Android recorded one
+ * - REASON_LOW_MEMORY: Killed due to low memory (OS kill)
+ * - REASON_EXCESSIVE_RESOURCE_USAGE: Killed due to excessive resource usage (OS kill)
+ *
+ * An OS kill is exported only when the app was in use: importance below IMPORTANCE_SERVICE.
+ *
+ * On every API level, the reports also hold the watchdog ANRs that an earlier process saved in
+ * [FaroAnrCache] but did not deliver.
  *
  * ## Usage
  * This is called automatically by the CrashReportingInstrumentation in TypeScript.
@@ -33,6 +39,7 @@ object FaroCrashReporter {
     private const val TAG = "FaroCrashReporter"
     private const val PREFS_NAME = "com.grafana.faro.crash_reporter"
     private const val KEY_LAST_PROCESSED_TIMESTAMP = "last_processed_timestamp"
+    private const val WATCHDOG_ANR_SOURCE = "ANRTracker"
 
     private data class ExitGroupKey(
         val timestampMs: Long,
@@ -65,8 +72,10 @@ object FaroCrashReporter {
      * Retrieval is non-destructive. Reports remain pending until JavaScript
      * acknowledges successful delivery or an intentional local filter.
      *
+     * The reports also hold the watchdog ANRs that an earlier process saved but did not deliver.
+     *
      * @param context Android context
-     * @return List of crash report JSON strings, or null if no crashes or unsupported API
+     * @return List of crash report JSON strings, or null if there are none
      */
     @JvmOverloads
     @JvmStatic
@@ -75,13 +84,24 @@ object FaroCrashReporter {
         nowMs: Long = System.currentTimeMillis(),
     ): List<String>? {
         FaroUncaughtExceptionHandler.install(context)
+        val crashReports = mutableListOf<String>()
+        collectExitInfoReports(context, nowMs, crashReports)
+        collectWatchdogAnrReports(context, nowMs, crashReports)
+        return if (crashReports.isEmpty()) null else crashReports
+    }
+
+    private fun collectExitInfoReports(
+        context: Context,
+        nowMs: Long,
+        crashReports: MutableList<String>,
+    ) {
         // ApplicationExitInfo requires Android 11 (API 30)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            return null
+            return
         }
 
         val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            ?: return null
+            ?: return
 
         val exitInfoList = activityManager.getHistoricalProcessExitReasons(
             context.packageName,
@@ -90,17 +110,16 @@ object FaroCrashReporter {
         )
 
         if (exitInfoList.isEmpty()) {
-            return null
+            return
         }
 
         // Preserve the old watermark as a one-way migration boundary. New reports
         // use stable IDs and are acknowledged only after delivery.
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val legacyLastProcessedTimestamp = prefs.getLong(KEY_LAST_PROCESSED_TIMESTAMP, 0)
+        val legacyAnrDeliveredUntil = FaroAnrExitTrace.legacyDeliveredUntil(context)
 
         val pendingTrace = FaroCrashTraceCache.peekPendingCrashTrace(context, nowMs)
-
-        val crashReports = mutableListOf<String>()
 
         // Android can return multiple ApplicationExitInfo rows for one fatal exit
         // (e.g. REASON_CRASH plus a companion row with no trace). Collapse to one
@@ -108,7 +127,8 @@ object FaroCrashReporter {
         val candidates = exitInfoList
             .filter {
                 it.timestamp > legacyLastProcessedTimestamp &&
-                    isCrashReason(it.reason)
+                    isReportedExitReason(it.reason) &&
+                    !(it.reason == ApplicationExitInfo.REASON_ANR && it.timestamp <= legacyAnrDeliveredUntil)
             }
             .groupBy {
                 ExitGroupKey(
@@ -200,8 +220,82 @@ object FaroCrashReporter {
                 ExportResult.Failed -> Unit
             }
         }
+    }
 
-        return if (crashReports.isEmpty()) null else crashReports
+    /**
+     * Replays the watchdog ANRs that an earlier process saved but did not deliver, with the session
+     * of that process and the detection time. ANRInstrumentation sends those of the current process.
+     */
+    private fun collectWatchdogAnrReports(
+        context: Context,
+        nowMs: Long,
+        crashReports: MutableList<String>,
+    ) {
+        val staleReportIds = mutableSetOf<String>()
+
+        for (payload in FaroAnrCache.getPendingAnrs(context)) {
+            val anr = try {
+                JSONObject(payload)
+            } catch (_: Exception) {
+                continue
+            }
+            if (FaroAnrCache.isFromCurrentProcess(anr)) {
+                continue
+            }
+
+            val reportId = watchdogAnrReportId(context, anr)
+            val timestamp = anr.optLong("timestamp", 0L)
+            if (FaroCrashSessionStore.isReportAcknowledged(context, reportId, nowMs) ||
+                !isWithinReplayWindow(timestamp, nowMs)
+            ) {
+                staleReportIds.add(reportId)
+                continue
+            }
+
+            val pid = anr.optInt("pid", 0)
+            val processName = anr.optString("processName", "")
+            val sessionContext = FaroCrashSessionStore.contextForPendingReport(context, reportId, nowMs)
+                ?: FaroCrashSessionStore.findMatchingContext(
+                    context = context,
+                    crashTimestampMs = timestamp,
+                    pid = pid,
+                    processName = processName,
+                    nowMs = nowMs,
+                )
+
+            val json = JSONObject()
+            json.put("reportId", reportId)
+            json.put("source", WATCHDOG_ANR_SOURCE)
+            json.put("timestamp", timestamp)
+            json.put("duration", anr.optLong("duration", 0L))
+            json.put("processName", processName)
+            json.put("pid", pid)
+            anr.optString("stacktrace", "").trim().takeIf { it.isNotEmpty() }?.let { json.put("trace", it) }
+            putSessionContext(json, sessionContext, timestamp)
+
+            FaroCrashSessionStore.rememberPendingReport(
+                context = context,
+                reportId = reportId,
+                crashTimestampMs = timestamp,
+                sessionContext = sessionContext,
+                usesPendingTrace = false,
+                nowMs = nowMs,
+            )
+            crashReports.add(json.toString())
+        }
+
+        if (staleReportIds.isNotEmpty()) {
+            FaroAnrCache.removeAnrs(context) { watchdogAnrReportId(context, it) in staleReportIds }
+        }
+    }
+
+    private fun watchdogAnrReportId(context: Context, anr: JSONObject): String {
+        return FaroCrashIds.watchdogAnrReportId(
+            packageName = context.packageName,
+            timestampMs = anr.optLong("timestamp", 0L),
+            pid = anr.optInt("pid", 0),
+            processName = anr.optString("processName", ""),
+        )
     }
 
     @JvmStatic
@@ -213,6 +307,8 @@ object FaroCrashReporter {
         if (!result.persisted) {
             return false
         }
+        val acknowledgedIds = reportIds.toSet()
+        FaroAnrCache.removeAnrs(context) { watchdogAnrReportId(context, it) in acknowledgedIds }
         if (result.clearPendingTrace) {
             FaroCrashTraceCache.clearPendingCrashTrace(context)
         }
@@ -262,11 +358,8 @@ object FaroCrashReporter {
         } ?: exits.first()
     }
 
-    /**
-     * Check if the exit reason should be replayed as a previous-session crash.
-     * ANRs are excluded: ANRInstrumentation reports them with the blocked main-thread stack.
-     */
-    private fun isCrashReason(reason: Int): Boolean {
+    /** Check if the exit reason is replayed on the next launch. */
+    private fun isReportedExitReason(reason: Int): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return false
         }
@@ -274,10 +367,25 @@ object FaroCrashReporter {
         return when (reason) {
             ApplicationExitInfo.REASON_CRASH,
             ApplicationExitInfo.REASON_CRASH_NATIVE,
+            ApplicationExitInfo.REASON_ANR,
             ApplicationExitInfo.REASON_LOW_MEMORY,
             ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> true
             else -> false
         }
+    }
+
+    internal fun isOsKillReason(reason: Int): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return false
+        }
+
+        return reason == ApplicationExitInfo.REASON_LOW_MEMORY ||
+            reason == ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE
+    }
+
+    /** Foreground, foreground service, visible or perceptible when the OS ended the process. */
+    internal fun wasInUse(importance: Int): Boolean {
+        return importance < ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE
     }
 
     /**
@@ -293,6 +401,11 @@ object FaroCrashReporter {
     ): ExportResult {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             return ExportResult.Failed
+        }
+
+        if (isOsKillReason(exitInfo.reason) && !wasInUse(exitInfo.importance)) {
+            // A kill of a background process, such as a cached one, is the OS reclaiming resources.
+            return ExportResult.Ignored
         }
 
         return try {
@@ -322,17 +435,26 @@ object FaroCrashReporter {
             // Importance (Android-specific)
             json.put("importance", exitInfo.importance)
 
-            if (sessionContext != null) {
-                json.put("sessionId", sessionContext.sessionId)
-                sessionContext.isSampled?.let { json.put("isSampled", it) }
-                sessionContext.appVersion?.let { json.put("appVersion", it) }
-                sessionContext.appRelease?.let { json.put("appRelease", it) }
-                sessionContext.appBundleId?.let { json.put("appBundleId", it) }
-                putSavedMetadata(json, sessionContext, exitInfo.timestamp)
+            putSessionContext(json, sessionContext, exitInfo.timestamp)
+
+            if (isOsKillReason(exitInfo.reason)) {
+                // An OS kill has no trace, and it needs no description to be useful.
+                return ExportResult.Report(json.toString())
+            }
+
+            if (exitInfo.reason == ApplicationExitInfo.REASON_ANR) {
+                // Android can record an ANR kill without a trace, or without the main thread in it.
+                // The ANR is still reported, without a stack.
+                val mainStack = FaroAnrExitTrace.mainThreadStack(exitInfo) ?: return ExportResult.Ignored
+                if (mainStack.isNotEmpty()) {
+                    json.put("trace", mainStack)
+                }
+                FaroAnrCache.recordDetectionTimestamp(context, exitInfo.timestamp)
+                return ExportResult.Report(json.toString())
             }
 
             if (isAnrTimeoutDescription(rawDescription)) {
-                // ANRInstrumentation reports these with type ANR.
+                // A crash row that describes an ANR duplicates the REASON_ANR row.
                 return ExportResult.Ignored
             }
 
@@ -402,6 +524,22 @@ object FaroCrashReporter {
         } catch (_: Exception) {
             ExportResult.Failed
         }
+    }
+
+    private fun putSessionContext(
+        json: JSONObject,
+        sessionContext: FaroCrashSessionStore.SessionContext?,
+        crashTimestampMs: Long,
+    ) {
+        if (sessionContext == null) {
+            return
+        }
+        json.put("sessionId", sessionContext.sessionId)
+        sessionContext.isSampled?.let { json.put("isSampled", it) }
+        sessionContext.appVersion?.let { json.put("appVersion", it) }
+        sessionContext.appRelease?.let { json.put("appRelease", it) }
+        sessionContext.appBundleId?.let { json.put("appBundleId", it) }
+        putSavedMetadata(json, sessionContext, crashTimestampMs)
     }
 
     /**
