@@ -23,6 +23,16 @@ internal object FaroCrashIds {
         return digest("report", packageName, timestampMs, pid, processName)
     }
 
+    /** ID of a watchdog ANR that a process saved but did not deliver. */
+    fun watchdogAnrReportId(
+        packageName: String,
+        timestampMs: Long,
+        pid: Int,
+        processName: String,
+    ): String {
+        return digest("watchdog-anr", packageName, timestampMs, pid, processName)
+    }
+
     private fun digest(kind: String, vararg parts: Any): String {
         val input = buildString {
             append(SCHEMA_VERSION)

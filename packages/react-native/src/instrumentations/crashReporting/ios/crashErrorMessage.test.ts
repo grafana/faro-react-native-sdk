@@ -1,6 +1,11 @@
 import type { CrashReport } from '../types';
 
-import { buildFallbackCrashMessage, resolveCrashErrorMessage, shouldSkipCrashReport } from './crashErrorMessage';
+import {
+  buildFallbackCrashMessage,
+  resolveCrashErrorMessage,
+  resolveCrashType,
+  shouldSkipCrashReport,
+} from './crashErrorMessage';
 import type { ParsedIosCrashTrace } from './parseIosCrashTrace';
 
 const baseCrash: CrashReport = {
@@ -166,5 +171,32 @@ describe('buildFallbackCrashMessage', () => {
 
   it('handles missing reason', () => {
     expect(buildFallbackCrashMessage({ timestamp: 123, status: 0 })).toBe('UNKNOWN: Application crash, status: 0');
+  });
+});
+
+describe('resolveCrashType', () => {
+  it('uses the exception name from the parsed trace', () => {
+    expect(resolveCrashType(baseCrash, { exceptionName: 'NSRangeException', frames: [] })).toBe('NSRangeException');
+  });
+
+  it('uses the exception name from the native description', () => {
+    expect(
+      resolveCrashType(
+        { ...baseCrash, reason: 'SIGABRT', description: "Uncaught exception 'NSInvalidArgumentException': bad" },
+        null
+      )
+    ).toBe('NSInvalidArgumentException');
+  });
+
+  it('uses the signal name when there is no exception', () => {
+    expect(resolveCrashType({ ...baseCrash, description: 'Segmentation fault' }, null)).toBe('SIGSEGV');
+  });
+
+  it('reads the signal name from the signal field', () => {
+    expect(resolveCrashType({ ...baseCrash, reason: 'UNKNOWN', signal: 'SIGBUS (0)' }, null)).toBe('SIGBUS');
+  });
+
+  it('falls back to Error, never to crash', () => {
+    expect(resolveCrashType({ ...baseCrash, reason: 'UNKNOWN' }, null)).toBe('Error');
   });
 });

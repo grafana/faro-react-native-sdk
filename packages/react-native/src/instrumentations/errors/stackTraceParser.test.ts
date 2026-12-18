@@ -260,14 +260,8 @@ describe('Stack Trace Parser', () => {
   });
 
   describe('getPlatformErrorContext', () => {
-    it('should return platform context', () => {
-      const context = getPlatformErrorContext();
-
-      expect(context).toHaveProperty('platform');
-      expect(context).toHaveProperty('platformVersion');
-      expect(context).toHaveProperty('isHermes');
-      expect(typeof context.platform).toBe('string');
-      expect(typeof context.platformVersion).toBe('string');
+    it('returns only the JavaScript engine, because meta.os holds the OS name and version', () => {
+      expect(getPlatformErrorContext()).toEqual({ isHermes: 'false' });
     });
   });
 
@@ -281,23 +275,18 @@ describe('Stack Trace Parser', () => {
 
       expect(result.error).toBe(error);
       expect(Array.isArray(result.stackFrames)).toBe(true);
-      expect(result.context).toHaveProperty('platform');
-      expect(result.context).toHaveProperty('platformVersion');
-      expect(result.context).toHaveProperty('isHermes');
+      expect(result.context).toEqual({ isHermes: 'false' });
     });
 
     it('should merge additional context', () => {
       const error = new Error('Test error');
       const additionalContext = {
-        isFatal: 'true',
         customField: 'customValue',
       };
 
       const result = enhanceErrorWithContext(error, additionalContext);
 
-      expect(result.context).toHaveProperty('isFatal', 'true');
-      expect(result.context).toHaveProperty('customField', 'customValue');
-      expect(result.context).toHaveProperty('platform');
+      expect(result.context).toEqual({ customField: 'customValue', isHermes: 'false' });
     });
 
     it('applies stack parse options for release frames', () => {

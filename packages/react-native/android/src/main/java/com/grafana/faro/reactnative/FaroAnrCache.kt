@@ -11,6 +11,9 @@ import org.json.JSONObject
  * ANRs are written with [commit] on the ANR tracker thread as soon as the 5s
  * threshold fires, so a process kill before the React bridge can emit still
  * leaves a recoverable record for the next launch.
+ *
+ * ANRInstrumentation sends the ANRs of the current process. [FaroCrashReporter] replays the ANRs
+ * of an earlier process with that process's session.
  */
 internal object FaroAnrCache {
     private const val PREFS_NAME = "com.grafana.faro.anr_cache"
@@ -113,6 +116,23 @@ internal object FaroAnrCache {
         return kotlin.math.abs(exitTimestampMs - anrTimestampMs) <= MAX_TIMESTAMP_DELTA_MS
     }
 
+    /** Pending ANRs that the current process detected. */
+    fun getCurrentProcessAnrs(context: Context): List<String> {
+        return getPendingAnrs(context).filter { payload ->
+            try {
+                isFromCurrentProcess(JSONObject(payload))
+            } catch (_: Exception) {
+                false
+            }
+        }
+    }
+
+    /** A payload without a process identity was saved by an older version, so by an earlier process. */
+    fun isFromCurrentProcess(payload: JSONObject): Boolean {
+        return payload.optInt("pid", 0) == android.os.Process.myPid() &&
+            payload.optLong("processStartMs", 0L) == FaroCrashSessionStore.currentProcessStartMs
+    }
+
     fun getPendingAnrs(context: Context): List<String> {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val array = JSONArray(prefs.getString(KEY_PENDING_ANRS, "[]") ?: "[]")
@@ -153,6 +173,25 @@ internal object FaroAnrCache {
         prefs.edit()
             .putString(KEY_PENDING_ANRS, remaining.toString())
             .commit()
+    }
+
+    fun removeAnrs(context: Context, shouldRemove: (JSONObject) -> Boolean) {
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val array = JSONArray(prefs.getString(KEY_PENDING_ANRS, "[]") ?: "[]")
+        val remaining = JSONArray()
+
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            if (!shouldRemove(obj)) {
+                remaining.put(obj)
+            }
+        }
+
+        if (remaining.length() != array.length()) {
+            prefs.edit()
+                .putString(KEY_PENDING_ANRS, remaining.toString())
+                .commit()
+        }
     }
 
     private fun trimOldestEntries(array: JSONArray) {

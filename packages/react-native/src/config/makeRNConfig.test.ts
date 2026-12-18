@@ -1,7 +1,7 @@
 import { NativeModules } from 'react-native';
 
-import { BaseInstrumentation, VERSION } from '@grafana/faro-core';
-import type { Meta } from '@grafana/faro-core';
+import { BaseInstrumentation, TransportItemType, VERSION } from '@grafana/faro-core';
+import type { Meta, TransportItem } from '@grafana/faro-core';
 
 import {
   minimalSessionDeviceAttributes,
@@ -335,5 +335,25 @@ describe('makeRNConfig', () => {
     err.stack = 'g@1:2';
     const parsed = cfg.parseStacktrace?.(err);
     expect(parsed?.frames?.[0]?.filename).toBe('main.jsbundle');
+  });
+
+  it('sets a default exception category before the app beforeSend hook runs', () => {
+    const beforeSend = jest.fn((item: TransportItem) => item);
+    const cfg = makeRNConfig({ ...base, beforeSend });
+    disposeOfflineTransportsFromConfig(cfg);
+
+    const result = cfg.beforeSend?.({
+      type: TransportItemType.EXCEPTION,
+      meta: {},
+      payload: { type: 'Error', value: 'x', timestamp: '2026-01-01T00:00:00.000Z', fatal: true },
+    });
+
+    expect(result?.payload).toEqual({
+      type: 'Error',
+      value: 'x',
+      timestamp: '2026-01-01T00:00:00.000Z',
+      category: 'handled_error',
+    });
+    expect(beforeSend).toHaveBeenCalledWith(result);
   });
 });

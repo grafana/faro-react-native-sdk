@@ -3,6 +3,7 @@ import type { EventAttributes, TransportItem } from '@grafana/faro-core';
 
 import { EVENT_NAVIGATION } from '../../navigation/utils';
 import { EVENT_APP_STATE_CHANGED } from '../appState';
+import { ExceptionCategory } from '../errors/const';
 
 export enum SessionActivityKind {
   Meaningful = 'meaningful',
@@ -43,16 +44,20 @@ export function classifySessionActivity(item: TransportItem): SessionActivityKin
 }
 
 type CrashPayload = {
-  fatal?: unknown;
-  type?: unknown;
+  category?: unknown;
 };
 
-/** Recovered crashes keep the session captured by the previous process. */
+/** Recovered crashes, ANR kills and OS kills keep the session captured by the previous process. */
 export function isRecoveredCrashItem(item: TransportItem, currentSessionId: string | undefined): boolean {
   if (item.type !== TransportItemType.EXCEPTION || item.meta.session?.id == null) {
     return false;
   }
 
-  const payload = item.payload as CrashPayload;
-  return payload.type === 'crash' && payload.fatal === true && item.meta.session.id !== currentSessionId;
+  const { category } = item.payload as CrashPayload;
+  return (
+    (category === ExceptionCategory.CRASH ||
+      category === ExceptionCategory.HANG ||
+      category === ExceptionCategory.OS_KILL) &&
+    item.meta.session.id !== currentSessionId
+  );
 }

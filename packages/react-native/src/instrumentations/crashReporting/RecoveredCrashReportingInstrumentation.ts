@@ -1,11 +1,12 @@
 import { NativeModules } from 'react-native';
 
 import { TransportItemType } from '@grafana/faro-core';
-import type { ExceptionEvent, Meta, TransportItem } from '@grafana/faro-core';
+import type { Meta, TransportItem } from '@grafana/faro-core';
 
 import { getActiveDynamicDeviceStateGroups } from '../../metas/dynamicDeviceState';
 import { FetchTransport } from '../../transports/fetch';
 import { getUserPersistence } from '../../userPersistence';
+import type { ExceptionPayload } from '../errors/exceptionPayload';
 import { captureSessionItem } from '../session/sessionCapture';
 
 import { BaseCrashReportingInstrumentation } from './BaseCrashReportingInstrumentation';
@@ -219,8 +220,8 @@ export abstract class RecoveredCrashReportingInstrumentation extends BaseCrashRe
     return result.outcome === 'accepted' ? 'accepted' : 'retry';
   }
 
-  private buildRecoveredCrashItem(crash: RecoveredCrashReport): TransportItem<ExceptionEvent> {
-    const { context, errorMessage, stackFrames } = this.buildCrashReportDetails(crash);
+  private buildRecoveredCrashItem(crash: RecoveredCrashReport): TransportItem {
+    const { category, context, errorMessage, rawStacktrace, stackFrames, type } = this.buildCrashReportDetails(crash);
     const isSampledAttribute = crash.isSampled === undefined ? undefined : { isSampled: String(crash.isSampled) };
     // Only values saved from the crashed process go in. A value that an older record did not save is
     // omitted, and the relaunch's metadata never stands in for it.
@@ -249,18 +250,20 @@ export abstract class RecoveredCrashReportingInstrumentation extends BaseCrashRe
       },
     } as Meta;
 
-    return {
-      type: TransportItemType.EXCEPTION,
-      meta,
-      payload: {
-        type: 'crash',
-        value: errorMessage,
-        timestamp: new Date(crash.timestamp).toISOString(),
-        context,
-        fatal: true,
-        ...(stackFrames.length ? { stacktrace: { frames: stackFrames } } : {}),
-      },
+    const stacktrace = {
+      ...(stackFrames.length ? { frames: stackFrames } : {}),
+      ...(rawStacktrace ? { raw: rawStacktrace } : {}),
     };
+    const payload: ExceptionPayload = {
+      type,
+      category,
+      ...(errorMessage ? { value: errorMessage } : {}),
+      timestamp: new Date(crash.timestamp).toISOString(),
+      context,
+      ...(Object.keys(stacktrace).length ? { stacktrace } : {}),
+    };
+
+    return { type: TransportItemType.EXCEPTION, meta, payload } as TransportItem;
   }
 
   private async acknowledgeCrashReport(

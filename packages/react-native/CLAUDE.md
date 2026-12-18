@@ -182,31 +182,31 @@ action?.end();
 
 ### Error Type Conventions
 
-When pushing errors via `faro.api.pushError()`, follow these type conventions:
+Every exception sets `category` and never `fatal`. faro-core's `pushError` cannot set `category` or `stacktrace.raw` yet, so instrumentations push through `pushException()` (`src/instrumentations/errors/exceptionPayload.ts`). `makeRNConfig` adds a `beforeSend` step that sets `category=handled_error` on exceptions without one, such as app `faro.api.pushError` calls, and removes `fatal`.
 
-**Guideline:** Avoid hardcoded generic types like `flutter_error` or `react_native_error`. Instead:
+| `category`        | Sent for                                                                    |
+| ----------------- | --------------------------------------------------------------------------- |
+| `crash`           | Native crashes recovered on the next launch                                 |
+| `hang`            | `type=ANR` (watchdog) and `type=ANRKill` (ApplicationExitInfo `REASON_ANR`) |
+| `os_kill`         | `type=LowMemoryKill` or `ExcessiveResourceUsageKill`, importance below 300  |
+| `unhandled_error` | Global handler JS errors, fatal or not, and unhandled promise rejections    |
+| `handled_error`   | App `pushError` calls and `console.error`                                   |
 
-1. **Get the real error type** from the error object when available (e.g., `TypeError`, `ReferenceError`, `NetworkError`)
-2. **Default to `Error`** if no specific type can be determined
-3. **Keep ANR and Crash as explicit separate types:**
-   - `ANR` - Application Not Responding events
-   - `Crash` - Native crash reports from previous sessions
+`ANR` and `ANRKill` have the value `Application Not Responding`. The Android description goes in `context.description`. `ANRInstrumentation` sends only the watchdog `ANR`s of the current process. Crash reporting (`FaroCrashReporter.kt`) replays, with the session of the process that hung, the `REASON_ANR` exits as `ANRKill` at the kill time, and the watchdog `ANR`s that an earlier process saved in `FaroAnrCache` but did not deliver, at the detection time. Each saved watchdog `ANR` carries `pid` and `processStartMs`, which identify its process. An `ANRKill` is sent even without a stack. A watchdog `ANR` without a valid main-thread stack is dropped. A fatal JS error is `unhandled_error`, not `crash`. When it ends the app, native crash reporting sends the crash on the next launch, so `crash` would count it twice.
 
-**Rationale:** The Flutter SDK currently uses `flutter_error` as a broad bucket for multiple error sources (FlutterError.onError, PlatformDispatcher.onError, etc.), which loses specificity. The Faro Web SDK avoids this by extracting the actual error type. React Native should follow the Web SDK pattern for consistency and better error categorization in Grafana.
+`type` is the real exception class or signal: `TypeError`, `java.lang.IllegalStateException`, `NSInvalidArgumentException`, `SIGSEGV`. Default to `Error`. Never use a category (`crash`) or a generic bucket (`react_native_error`, `flutter_error`) as `type`. Only `ANR`, `ANRKill`, `LowMemoryKill` and `ExcessiveResourceUsageKill` are reserved types.
 
-**Example:**
+The native Android and iOS stack goes in `stacktrace.raw`, next to the parsed frames, not in `context`. The normative contract is the Faro exception convention in the [Frontend Observability Knowledge Workbench](https://github.com/grafana/frontend-o11y-knowledge-workbench).
 
 ```typescript
-// ✅ Good - use actual error type
-const errorType = error.name || error.constructor?.name || 'Error';
-this.api.pushError(error, { type: errorType });
+// ✅ Good - real error type and an explicit category
+pushException(this.api, this.transports, error, {
+  category: ExceptionCategory.UNHANDLED_ERROR,
+  type: error.name || 'Error',
+});
 
-// ✅ Good - explicit types for special cases
-this.api.pushError(error, { type: 'ANR' }); // For ANR events
-this.api.pushError(error, { type: 'crash' }); // For crash reports
-
-// ❌ Bad - generic bucket type
-this.api.pushError(error, { type: 'react_native_error' });
+// ❌ Bad - category as type, deprecated fatal
+this.api.pushError(error, { type: 'crash', fatal: true });
 ```
 
 ### Transport System

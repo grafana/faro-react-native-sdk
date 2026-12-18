@@ -9,6 +9,7 @@ import {
 } from '../../metas/dynamicDeviceState';
 import { FetchTransport } from '../../transports/fetch';
 import { createUserPersistence, setUserPersistence } from '../../userPersistence';
+import type { ExceptionPayload } from '../errors/exceptionPayload';
 import { SessionInstrumentation } from '../session';
 import { VolatileSessionsManager } from '../session/sessionManager/VolatileSessionManager';
 
@@ -128,7 +129,7 @@ describe('CrashReportingInstrumentation', () => {
     delete (global as any).faro;
   });
 
-  it('should report native crashes as fatal exceptions', () => {
+  it('reports a native crash with category crash and the signal as type', () => {
     const transport = new MockTransport();
     const instrumentation = new CrashReportingInstrumentation({ enabled: false });
 
@@ -152,15 +153,17 @@ describe('CrashReportingInstrumentation', () => {
 
     expect(transport.items).toHaveLength(1);
     const item = transport.items[0] as TransportItem<ExceptionEvent>;
-    expect(item.payload.type).toBe('crash');
-    expect(item.payload.fatal).toBe(true);
+    expect(item.payload.type).toBe('SIGSEGV');
+    expect((item.payload as ExceptionPayload).category).toBe('crash');
+    expect(item.payload).not.toHaveProperty('fatal');
     expect(item.payload.context?.mechanism).toBe('crash');
     expect(item.payload.context?.signal).toBe('SIGSEGV (11)');
     expect(item.payload.context?.reason).toBe('CRASH_NATIVE');
-    expect(item.payload.context?.trace).toContain('#00 pc');
+    expect((item.payload as ExceptionPayload).stacktrace?.raw).toContain('#00 pc');
+    expect(item.payload.context).not.toHaveProperty('trace');
   });
 
-  it('sends the exit reason of an OS kill in the exception context', () => {
+  it('sends an OS kill with a reserved type, the exit reason in context, and no message or stack', () => {
     const transport = new MockTransport();
     const instrumentation = new AndroidCrashReportingInstrumentation();
     initializeFaro(
@@ -181,8 +184,12 @@ describe('CrashReportingInstrumentation', () => {
     });
 
     const item = transport.items[0] as TransportItem<ExceptionEvent>;
+    expect(item.payload.type).toBe('LowMemoryKill');
+    expect((item.payload as ExceptionPayload).category).toBe('os_kill');
+    expect(item.payload).not.toHaveProperty('fatal');
     expect(item.payload.context?.reason).toBe('LOW_MEMORY');
-    expect(item.payload.value).toBe('Application terminated due to low memory');
+    expect(item.payload).not.toHaveProperty('value');
+    expect(item.payload.stacktrace).toBeUndefined();
   });
 
   it('replays a recovered crash with its original session and timestamp without changing the live session', async () => {
@@ -204,7 +211,8 @@ describe('CrashReportingInstrumentation', () => {
     expect(item.meta.session?.id).toBe('session-a');
     expect(item.meta.app?.version).toBe('1.2.3');
     expect(item.payload.timestamp).toBe(new Date(crashTimestamp).toISOString());
-    expect(item.payload.fatal).toBe(true);
+    expect((item.payload as ExceptionPayload).category).toBe('crash');
+    expect(item.payload).not.toHaveProperty('fatal');
     expect(setup.faro.metas.value.session?.id).toBe('session-b');
     expect(setup.nativeModule.acknowledgeCrashReports).toHaveBeenCalledWith(['report-a']);
     expect(setup.nativeModule.recordCrashSessionContext).toHaveBeenCalledWith(
@@ -227,12 +235,203 @@ describe('CrashReportingInstrumentation', () => {
     await setup.testable.processCrashReports(setup.nativeModule);
 
     expect(setup.sendSpy).toHaveBeenCalledTimes(1);
-    const item = setup.sendSpy.mock.calls[0]?.[0]?.[0] as TransportItem<ExceptionEvent>;
-    expect(item.payload.type).toBe('crash');
-    expect(item.payload.fatal).toBe(true);
+    const item = setup.sendSpy.mock.calls[0]?.[0]?.[0] as TransportItem<ExceptionPayload>;
+    expect(item.payload.type).toBe('SIGSEGV');
+    expect(item.payload.category).toBe('crash');
+    expect(item.payload).not.toHaveProperty('fatal');
     expect(item.payload.context?.signal).toBe('SIGSEGV (11)');
     expect(item.payload.context?.trace).toBeUndefined();
+    expect(item.payload.stacktrace).toBeUndefined();
     expect(setup.nativeModule.acknowledgeCrashReports).toHaveBeenCalledWith(['report-signal-only']);
+  });
+
+  it('replays an Android crash with the exception class as type and the trace as raw text', async () => {
+    const trace = [
+      'java.lang.IllegalStateException: boom',
+      '\tat com.example.app.Checkout.submit(Checkout.kt:42)',
+    ].join('\n');
+    const setup = setupAndroidReplay([createCrashReport({ reason: 'CRASH', reportId: 'report-java', trace })]);
+    androidInstrumentations.push(setup.instrumentation);
+
+    await setup.testable.processCrashReports(setup.nativeModule);
+
+    const item = setup.sendSpy.mock.calls[0]?.[0]?.[0] as TransportItem<ExceptionPayload>;
+    expect(item.payload).toMatchObject({
+      type: 'java.lang.IllegalStateException',
+      category: 'crash',
+      value: 'boom',
+      stacktrace: {
+        raw: trace,
+        frames: [{ module: 'com.example.app.Checkout', function: 'submit', filename: 'Checkout.kt', lineno: 42 }],
+      },
+    });
+    expect(item.payload.context).not.toHaveProperty('trace');
+    expect(item.payload).not.toHaveProperty('fatal');
+  });
+
+  it('replays an Android native crash with the signal as type and the tombstone as raw text', async () => {
+    const setup = setupAndroidReplay([createCrashReport({ reportId: 'report-native', signal: 'SIGSEGV (11)' })]);
+    androidInstrumentations.push(setup.instrumentation);
+
+    await setup.testable.processCrashReports(setup.nativeModule);
+
+    const item = setup.sendSpy.mock.calls[0]?.[0]?.[0] as TransportItem<ExceptionPayload>;
+    expect(item.payload.type).toBe('SIGSEGV');
+    expect(item.payload.category).toBe('crash');
+    expect(item.payload.stacktrace?.raw).toBe(CRASH_TRACE);
+    expect(item.payload.stacktrace?.frames?.[0]).toMatchObject({ filename: 'libappmodules.so' });
+    expect(item.payload.context).not.toHaveProperty('trace');
+  });
+
+  it.each([
+    ['LOW_MEMORY', 'LowMemoryKill'],
+    ['EXCESSIVE_RESOURCE_USAGE', 'ExcessiveResourceUsageKill'],
+  ])('replays an Android %s exit as an OS kill in its original session', async (reason, type) => {
+    const setup = setupAndroidReplay([
+      createCrashReport({
+        description: 'Application crash',
+        importance: 100,
+        reason,
+        reportId: 'report-kill',
+        sessionId: 'session-a',
+        trace: undefined,
+      }),
+    ]);
+    androidInstrumentations.push(setup.instrumentation);
+
+    await setup.testable.processCrashReports(setup.nativeModule);
+
+    expect(setup.sendSpy).toHaveBeenCalledTimes(1);
+    const item = setup.sendSpy.mock.calls[0]?.[0]?.[0] as TransportItem<ExceptionPayload>;
+    expect(item.meta.session?.id).toBe('session-a');
+    expect(item.payload).toMatchObject({ type, category: 'os_kill', context: { importance: '100', reason } });
+    expect(item.payload).not.toHaveProperty('value');
+    expect(item.payload).not.toHaveProperty('stacktrace');
+    expect(item.payload).not.toHaveProperty('fatal');
+    expect(setup.nativeModule.acknowledgeCrashReports).toHaveBeenCalledWith(['report-kill']);
+  });
+
+  it('replays an Android ANR exit as ANRKill in its original session at the kill time', async () => {
+    const killTimestamp = Date.now() - 5000;
+    const setup = setupAndroidReplay([
+      createCrashReport({
+        description: 'Input dispatching timed out',
+        importance: 100,
+        reason: 'ANR',
+        reportId: 'report-anr',
+        sessionId: 'session-a',
+        timestamp: killTimestamp,
+        trace: 'com.example.app.MainActivity.onClick(MainActivity.kt:42)',
+      }),
+    ]);
+    androidInstrumentations.push(setup.instrumentation);
+
+    await setup.testable.processCrashReports(setup.nativeModule);
+
+    expect(setup.sendSpy).toHaveBeenCalledTimes(1);
+    const item = setup.sendSpy.mock.calls[0]?.[0]?.[0] as TransportItem<ExceptionPayload>;
+    expect(item.meta.session?.id).toBe('session-a');
+    expect(item.payload).toMatchObject({
+      type: 'ANRKill',
+      category: 'hang',
+      value: 'Application Not Responding',
+      timestamp: new Date(killTimestamp).toISOString(),
+      context: { description: 'Input dispatching timed out', mechanism: 'anr', reason: 'ANR' },
+      stacktrace: {
+        raw: '    at com.example.app.MainActivity.onClick(MainActivity.kt:42)',
+        frames: [
+          { module: 'com.example.app.MainActivity', function: 'onClick', filename: 'MainActivity.kt', lineno: 42 },
+        ],
+      },
+    });
+    expect(item.payload).not.toHaveProperty('fatal');
+    expect(setup.faro.metas.value.session?.id).toBe('session-b');
+    expect(setup.nativeModule.acknowledgeCrashReports).toHaveBeenCalledWith(['report-anr']);
+  });
+
+  it('replays an Android ANR exit that Android recorded without a stack or description', async () => {
+    const setup = setupAndroidReplay([createCrashReport({ reason: 'ANR', reportId: 'report-anr', trace: undefined })]);
+    androidInstrumentations.push(setup.instrumentation);
+
+    await setup.testable.processCrashReports(setup.nativeModule);
+
+    expect(setup.sendSpy).toHaveBeenCalledTimes(1);
+    const item = setup.sendSpy.mock.calls[0]?.[0]?.[0] as TransportItem<ExceptionPayload>;
+    expect(item.payload).toMatchObject({ type: 'ANRKill', category: 'hang', value: 'Application Not Responding' });
+    expect(item.payload).not.toHaveProperty('stacktrace');
+  });
+
+  it('replays a watchdog ANR that an earlier process saved, in its original session at the detection time', async () => {
+    const detectedAt = Date.now() - 5000;
+    const setup = setupAndroidReplay([
+      createCrashReport({
+        duration: 5000,
+        pid: 4321,
+        reason: undefined,
+        reportId: 'report-watchdog',
+        sessionId: 'session-a',
+        source: 'ANRTracker',
+        timestamp: detectedAt,
+        trace: '    at com.example.app.MainActivity.onClick(MainActivity.kt:42)',
+      }),
+    ]);
+    androidInstrumentations.push(setup.instrumentation);
+
+    await setup.testable.processCrashReports(setup.nativeModule);
+
+    expect(setup.sendSpy).toHaveBeenCalledTimes(1);
+    const item = setup.sendSpy.mock.calls[0]?.[0]?.[0] as TransportItem<ExceptionPayload>;
+    expect(item.meta.session?.id).toBe('session-a');
+    expect(item.payload).toMatchObject({
+      type: 'ANR',
+      category: 'hang',
+      value: 'Application Not Responding',
+      timestamp: new Date(detectedAt).toISOString(),
+      context: { duration: '5000', mechanism: 'anr', pid: '4321', source: 'ANRTracker' },
+      stacktrace: {
+        raw: 'at com.example.app.MainActivity.onClick(MainActivity.kt:42)',
+        frames: [
+          { module: 'com.example.app.MainActivity', function: 'onClick', filename: 'MainActivity.kt', lineno: 42 },
+        ],
+      },
+    });
+    expect(setup.faro.metas.value.session?.id).toBe('session-b');
+    expect(setup.nativeModule.acknowledgeCrashReports).toHaveBeenCalledWith(['report-watchdog']);
+  });
+
+  it('acknowledges but does not send a saved watchdog ANR whose stack is from crash teardown', async () => {
+    const setup = setupAndroidReplay([
+      createCrashReport({
+        reason: undefined,
+        reportId: 'report-watchdog',
+        source: 'ANRTracker',
+        trace: '    at com.grafana.faro.reactnative.FaroUncaughtExceptionHandler.uncaughtException(X.kt:1)',
+      }),
+    ]);
+    androidInstrumentations.push(setup.instrumentation);
+
+    await setup.testable.processCrashReports(setup.nativeModule);
+
+    expect(setup.sendSpy).not.toHaveBeenCalled();
+    expect(setup.nativeModule.acknowledgeCrashReports).toHaveBeenCalledWith(['report-watchdog']);
+  });
+
+  it('acknowledges but does not send a saved watchdog ANR without its original session', async () => {
+    const setup = setupAndroidReplay([
+      createCrashReport({
+        reason: undefined,
+        reportId: 'report-watchdog',
+        sessionId: undefined,
+        source: 'ANRTracker',
+        trace: '    at com.example.app.MainActivity.onClick(MainActivity.kt:42)',
+      }),
+    ]);
+    androidInstrumentations.push(setup.instrumentation);
+
+    await setup.testable.processCrashReports(setup.nativeModule);
+
+    expect(setup.sendSpy).not.toHaveBeenCalled();
+    expect(setup.nativeModule.acknowledgeCrashReports).toHaveBeenCalledWith(['report-watchdog']);
   });
 
   it('acknowledges but does not send a trace-less Android native crash without a signal', async () => {
@@ -374,6 +573,26 @@ describe('CrashReportingInstrumentation', () => {
     expect(item.payload.timestamp).toBe(new Date(crashTimestamp).toISOString());
     expect(setup.faro.metas.value.session?.id).toBe('session-b');
     expect(setup.nativeModule.acknowledgeCrashReports).toHaveBeenCalledWith(['ios-report-a']);
+  });
+
+  it('replays an iOS uncaught exception with the exception name as type and the trace as raw text', async () => {
+    const setup = setupIosReplay([
+      createCrashReport({
+        description: "Uncaught exception 'NSInvalidArgumentException': unrecognized selector",
+        reason: 'SIGABRT',
+        reportId: 'ios-report-exception',
+        trace: '0  CoreFoundation  0x00000001a2b3c000',
+      }),
+    ]);
+    iosInstrumentations.push(setup.instrumentation);
+
+    await setup.testable.processCrashReports(setup.nativeModule);
+
+    const item = setup.sendSpy.mock.calls[0]?.[0]?.[0] as TransportItem<ExceptionPayload>;
+    expect(item.payload.type).toBe('NSInvalidArgumentException');
+    expect(item.payload.category).toBe('crash');
+    expect(item.payload.stacktrace?.raw).toBe('0  CoreFoundation  0x00000001a2b3c000');
+    expect(item.payload.context).not.toHaveProperty('trace');
   });
 
   it('uses legacy iOS crash replay when the native module does not support acknowledgements', async () => {
@@ -664,6 +883,7 @@ describe('CrashReportingInstrumentation', () => {
 
       const crash = transport.items.find((item) => item.type === 'exception');
       expect(crash).toBeDefined();
+      expect((crash?.payload as ExceptionPayload | undefined)?.category).toBe('crash');
       expect(crash?.meta.device).toEqual({ is_physical: true, brand: 'Apple' });
       expect(crash?.meta).not.toHaveProperty('network');
       expect(crash?.meta.session?.attributes).toEqual({ device_brand: 'Apple' });

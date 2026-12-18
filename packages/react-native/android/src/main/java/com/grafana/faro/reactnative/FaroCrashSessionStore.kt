@@ -31,7 +31,7 @@ internal object FaroCrashSessionStore {
 
     // Fixed per process, so a context and a crash-time snapshot of one process compare equal. A reused
     // pid starts at a later time.
-    private val currentProcessStartMs: Long by lazy {
+    internal val currentProcessStartMs: Long by lazy {
         val now = System.currentTimeMillis()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             now - (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime())
@@ -343,7 +343,7 @@ internal object FaroCrashSessionStore {
         return readState(prefs, nowMs).contexts
     }
 
-    private fun currentProcessName(context: Context): String {
+    internal fun currentProcessName(context: Context): String {
         return FaroSessionProcess.identifier()
             ?: context.applicationInfo.processName.orEmpty().ifBlank { context.packageName }
     }

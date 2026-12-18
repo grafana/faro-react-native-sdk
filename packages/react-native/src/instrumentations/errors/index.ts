@@ -4,9 +4,10 @@ import { BaseInstrumentation } from '@grafana/faro-core';
 
 import { pushWithoutBatching } from '../../transports/pushWithoutBatching';
 
-import { ErrorMechanism, primitiveUnhandledType } from './const';
+import { ErrorMechanism, ExceptionCategory, primitiveUnhandledType } from './const';
 export { ErrorMechanism } from './const';
 export type { ErrorMechanismType } from './const';
+import { pushException } from './exceptionPayload';
 import { enhanceErrorWithContext } from './stackTraceParser';
 
 // Access the global ErrorUtils
@@ -150,12 +151,13 @@ export class ErrorsInstrumentation extends BaseInstrumentation {
           { releaseBundleFilename: this.options.releaseBundleFilename }
         );
 
-        // Push error to Faro with enhanced data (type from error.name, matches Web SDK)
+        // Type from error.name, matches Web SDK. A fatal error is not a crash here: when it ends
+        // the app, native crash reporting sends the crash on the next launch.
         const pushError = () =>
-          this.api.pushError(enhancedError, {
+          pushException(this.api, this.transports, enhancedError, {
+            category: ExceptionCategory.UNHANDLED_ERROR,
             type: enhancedError.name || 'Error',
             context,
-            fatal: isFatal,
             stackFrames,
           });
         if (isFatal) {
@@ -223,10 +225,10 @@ export class ErrorsInstrumentation extends BaseInstrumentation {
         // Type: use actual error type for Error objects; 'UnhandledRejection' for primitives (Web SDK)
         const errorType = isPrimitiveRejection ? primitiveUnhandledType : enhancedError.name || 'Error';
 
-        this.api.pushError(enhancedError, {
+        pushException(this.api, this.transports, enhancedError, {
+          category: ExceptionCategory.UNHANDLED_ERROR,
           type: errorType,
           context,
-          fatal: false,
           stackFrames,
         });
 

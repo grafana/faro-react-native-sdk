@@ -1,10 +1,23 @@
 import { VERSION } from '@grafana/faro-core';
 
+import { ANR_EXCEPTION_VALUE, ANR_KILL_TYPE, ANR_TYPE, ErrorMechanism, ExceptionCategory } from '../../errors/const';
+import type { CrashReportDetails } from '../BaseCrashReportingInstrumentation';
 import { RecoveredCrashReportingInstrumentation } from '../RecoveredCrashReportingInstrumentation';
 import type { CrashReport } from '../types';
 
-import { resolveCrashErrorMessage, shouldSkipCrashReport } from './crashErrorMessage';
-import { parseAndroidCrashTrace, type ParsedAndroidCrashTrace } from './parseAndroidCrashTrace';
+import {
+  isAnrKill,
+  isSavedWatchdogAnr,
+  osKillType,
+  resolveCrashErrorMessage,
+  resolveCrashType,
+  shouldSkipCrashReport,
+} from './crashErrorMessage';
+import {
+  normalizeJavaStackTraceForRetrace,
+  parseAndroidCrashTrace,
+  type ParsedAndroidCrashTrace,
+} from './parseAndroidCrashTrace';
 
 /**
  * Android Crash Reporting Instrumentation.
@@ -13,10 +26,13 @@ import { parseAndroidCrashTrace, type ParsedAndroidCrashTrace } from './parseAnd
  * from previous sessions. Captures:
  * - CRASH: Java/Kotlin exception crashes
  * - CRASH_NATIVE: Native (NDK) crashes
- * - LOW_MEMORY: App killed due to low memory
- * - EXCESSIVE_RESOURCE_USAGE: App killed due to excessive resource usage
+ * - ANR: App killed after an ANR, sent as `type=ANRKill` with `category=hang`
+ * - Watchdog ANRs that the process saved but did not deliver, sent as `type=ANR` with `category=hang`
+ * - LOW_MEMORY: App killed due to low memory, sent as an OS kill
+ * - EXCESSIVE_RESOURCE_USAGE: App killed due to excessive resource usage, sent as an OS kill
  *
- * ANRs are reported separately by ANRInstrumentation, not via ApplicationExitInfo replay.
+ * Native code sends an OS kill only when the app was in use (importance below
+ * IMPORTANCE_SERVICE). ANRInstrumentation reports the watchdog `type=ANR` of a live process.
  */
 export class AndroidCrashReportingInstrumentation extends RecoveredCrashReportingInstrumentation {
   readonly name = '@grafana/faro-react-native:instrumentation-crash-android';
@@ -32,6 +48,46 @@ export class AndroidCrashReportingInstrumentation extends RecoveredCrashReportin
     return resolveCrashErrorMessage(crash, parsedTrace);
   }
 
+  protected resolveCrashType(crash: CrashReport, parsedTrace: ParsedAndroidCrashTrace | null): string {
+    return resolveCrashType(crash, parsedTrace);
+  }
+
+  protected override getOsKillType(crash: CrashReport): string | undefined {
+    return osKillType(crash);
+  }
+
+  protected override buildCrashReportDetails(crash: CrashReport): CrashReportDetails {
+    if (isSavedWatchdogAnr(crash)) {
+      return this.buildAnrDetails(crash, ANR_TYPE, {
+        ...(crash.duration ? { duration: String(crash.duration) } : {}),
+        ...(crash.source ? { source: crash.source } : {}),
+      });
+    }
+    if (isAnrKill(crash)) {
+      return this.buildAnrDetails(crash, ANR_KILL_TYPE, {});
+    }
+    return super.buildCrashReportDetails(crash);
+  }
+
+  private buildAnrDetails(
+    crash: CrashReport,
+    type: typeof ANR_TYPE | typeof ANR_KILL_TYPE,
+    anrContext: Record<string, string>
+  ): CrashReportDetails {
+    const stack = crash.trace?.trim();
+    const rawStacktrace = stack ? normalizeJavaStackTraceForRetrace(stack) : undefined;
+    const stackFrames = rawStacktrace ? (this.parseCrashTrace(rawStacktrace)?.frames ?? []) : [];
+
+    return {
+      category: ExceptionCategory.HANG,
+      context: { ...this.buildCrashContext(crash), ...anrContext, mechanism: ErrorMechanism.ANR },
+      errorMessage: ANR_EXCEPTION_VALUE,
+      rawStacktrace,
+      stackFrames,
+      type,
+    };
+  }
+
   protected shouldSkipCrashReport(crash: CrashReport): boolean {
     return shouldSkipCrashReport(crash);
   }
@@ -45,8 +101,7 @@ export class AndroidCrashReportingInstrumentation extends RecoveredCrashReportin
   }
 
   protected buildPlatformContext(parsedTrace: ParsedAndroidCrashTrace | null, context: Record<string, string>): void {
-    // Store the native Java/Kotlin exception class separately for drill-down
-    // Plugin overview metrics key off exception_type = 'crash', so keep that stable
+    // The exception class is also the exception `type`. Kept for consumers that read this key.
     if (parsedTrace?.exceptionType) {
       context['nativeExceptionType'] = parsedTrace.exceptionType;
     }
