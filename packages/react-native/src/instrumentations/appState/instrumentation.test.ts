@@ -73,7 +73,7 @@ const setUpInstrumentations: AppStateInstrumentation[] = [];
 
 function setup(batching?: Parameters<typeof mockConfig>[0]['batching']) {
   const transport = new MockTransport();
-  const { api, config } = initializeFaro(
+  const { api, config, transports } = initializeFaro(
     mockConfig({
       transports: [transport],
       instrumentations: [new AppStateInstrumentation()],
@@ -82,7 +82,7 @@ function setup(batching?: Parameters<typeof mockConfig>[0]['batching']) {
   );
   const instrumentation = config.instrumentations?.[0] as AppStateInstrumentation;
   setUpInstrumentations.push(instrumentation);
-  return { api, transport, instrumentation };
+  return { api, transport, transports, instrumentation };
 }
 
 describe('AppStateInstrumentation', () => {
@@ -289,6 +289,37 @@ describe('AppStateInstrumentation', () => {
       }
     });
 
+    it.each([
+      ['without batching', undefined, 'inactive'],
+      ['when a state is sent at once', { enabled: true, sendTimeout: 10_000, itemLimit: 50 }, 'background'],
+    ])('catches a beforeSend hook that throws %s, and sends the next state', (_case, batching, state) => {
+      jest.useFakeTimers();
+      try {
+        const { transport, instrumentation, transports } = setup(batching);
+        const logError = jest.spyOn(instrumentation, 'logError').mockImplementation(() => {});
+        const error = new Error('hook failed');
+        const hook = jest
+          .fn((item: TransportItem) => item)
+          .mockImplementationOnce(() => {
+            throw error;
+          });
+        transports.addBeforeSendHooks(hook as Parameters<typeof transports.addBeforeSendHooks>[0]);
+        const execute = transports.execute;
+
+        expect(() => emitNative(state)).not.toThrow();
+        expect(logError).toHaveBeenCalledWith('Failed to send app lifecycle event', error);
+        expect(lifecycleEvents(transport)).toHaveLength(0);
+        expect(transports.execute).toBe(execute);
+
+        emitNative('terminate');
+        expect(lifecycleEvents(transport).map((event) => event.attributes?.[IOS_APP_STATE_ATTRIBUTE])).toEqual([
+          'terminate',
+        ]);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
     it('does not hold other states for an open user action', () => {
       const { api, transport } = setup();
       api.startUserAction('tap');
@@ -410,6 +441,23 @@ describe('AppStateInstrumentation', () => {
   });
 
   describe('unpatch', () => {
+    it('releases the previous Faro instance when the same instrumentation is initialized again', () => {
+      const { instrumentation } = setup();
+      const transport = new MockTransport();
+
+      initializeFaro(mockConfig({ transports: [transport], instrumentations: [instrumentation], isolate: true }));
+
+      expect(appStateListeners).toHaveLength(1);
+      expect(mockNativeListeners).toHaveLength(1);
+      emitNative('background');
+      expect(lifecycleEvents(transport)).toHaveLength(1);
+
+      instrumentation.unpatch();
+      expect(appStateListeners).toHaveLength(0);
+      expect(mockNativeListeners).toHaveLength(0);
+      expect(isNativeLifecycleRunning()).toBe(false);
+    });
+
     it('removes the listeners and stops native delivery', () => {
       const { instrumentation, transport } = setup();
 

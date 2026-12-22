@@ -2,7 +2,6 @@ import { AppState, type AppStateStatus, NativeEventEmitter, NativeModules, Platf
 
 import {
   BaseInstrumentation,
-  captureMetas,
   dateNow,
   getCurrentTimestamp,
   stringifyObjectValues,
@@ -106,6 +105,9 @@ export class AppStateInstrumentation extends BaseInstrumentation {
   private nativeLifecycleRunning = false;
 
   initialize(): void {
+    // The same instance can be added to another Faro instance: release the previous one first.
+    this.unpatch();
+
     const initialState = AppState.currentState;
     this.currentState = isAppStateStatus(initialState) ? initialState : undefined;
     this.stateStartTime = dateNow();
@@ -135,7 +137,12 @@ export class AppStateInstrumentation extends BaseInstrumentation {
       const emitter = new NativeEventEmitter(nativeModule as ConstructorParameters<typeof NativeEventEmitter>[0]);
       // Subscribe first: the native side delivers the changes it kept as soon as it is started.
       this.lifecycleSubscription = emitter.addListener(NATIVE_APP_LIFECYCLE_EVENT, (...args: readonly Object[]) => {
-        this.handleNativeLifecycleChange(args[0] as NativeLifecycleChange | undefined);
+        // Unlike `pushEvent`, the direct send doesn't catch errors, such as from a `beforeSend` hook.
+        try {
+          this.handleNativeLifecycleChange(args[0] as NativeLifecycleChange | undefined);
+        } catch (error) {
+          this.logError('Failed to send app lifecycle event', error);
+        }
       });
       this.lifecycleModule = nativeModule;
       nativeModule.startAppLifecycle();
@@ -180,7 +187,8 @@ export class AppStateInstrumentation extends BaseInstrumentation {
       const item: TransportItem<EventEvent> = {
         type: TransportItemType.EVENT,
         payload,
-        meta: captureMetas(this.metas),
+        // faro-core before 2.12.0 has no `capture`.
+        meta: this.metas.capture?.() ?? { ...this.metas.value },
       };
       this.transports.execute(item);
     };
