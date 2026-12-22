@@ -3,6 +3,7 @@ import { AppState, type AppStateStatus } from 'react-native';
 import { faro } from '@grafana/faro-core';
 import type { Metas } from '@grafana/faro-core';
 
+import { isNativeLifecycleRunning } from '../../appState/nativeLifecycle';
 import { SessionActivityKind } from '../sessionActivity';
 
 import { getSessionMetaUpdateHandler, getUserSessionResetter, getUserSessionUpdater } from './sessionManagerUtils';
@@ -59,7 +60,12 @@ export class VolatileSessionsManager {
 
     if (nextAppState === 'active' && this.wasBackgrounded) {
       this.wasBackgrounded = false;
-      this.checkSession(SessionActivityKind.Meaningful);
+      // While native code sends `device.app.lifecycle`, its `foreground` event is the return.
+      // React Native's Android `AppState` also goes to `background` on pause, for example under a
+      // permission dialog, which is not a return. Without the native module, `AppState` still is.
+      if (!isNativeLifecycleRunning()) {
+        this.checkSession(SessionActivityKind.Meaningful);
+      }
     }
   };
 
