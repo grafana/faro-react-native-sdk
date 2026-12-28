@@ -106,21 +106,100 @@ describe('StartupInstrumentation', () => {
     expect(transport.items).toHaveLength(0);
   });
 
-  it('drops a warm start longer than a minute and allows the next return', () => {
+  it('cancels a missing frame after one minute and ignores it during the next return', () => {
     initialize();
     changeState('background');
     changeState('active');
-    jest.advanceTimersByTime(60_001);
     const frame = Array.from(frames.values())[0];
-    frames.clear();
-    frame?.(60_001);
+    expect(frame).toEqual(expect.any(Function));
+    jest.advanceTimersByTime(60_001);
 
+    expect(global.cancelAnimationFrame).toHaveBeenCalledWith(0);
+    expect(frames.size).toBe(0);
+    expect(jest.getTimerCount()).toBe(0);
     expect(transport.items).toHaveLength(0);
     changeState('background');
     changeState('active');
+    frame?.(60_001);
+    expect(frames.size).toBe(1);
+    expect(jest.getTimerCount()).toBe(1);
     drawFrame();
+    expect(jest.getTimerCount()).toBe(0);
     expect(transport.items).toHaveLength(1);
     expect(transport.items[0]?.payload).toMatchObject({ values: { appStartDuration: 16, coldStart: 0 } });
+  });
+
+  it('drops a late frame even when its expiry timer has not run', () => {
+    initialize();
+    changeState('background');
+    changeState('active');
+    jest.spyOn(performance, 'now').mockReturnValueOnce(60_000.125);
+    drawFrame();
+
+    expect(transport.items).toHaveLength(0);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('does not let a queued timeout cancel a newer return', () => {
+    initialize();
+    const timers = jest.spyOn(global, 'setTimeout');
+    changeState('background');
+    changeState('active');
+    expect(timers).toHaveBeenCalledWith(expect.any(Function), 60_000);
+    const oldTimeout = timers.mock.calls[0]?.[0];
+    expect(oldTimeout).toEqual(expect.any(Function));
+    changeState('inactive');
+    expect(jest.getTimerCount()).toBe(0);
+    changeState('background');
+    changeState('active');
+    if (typeof oldTimeout === 'function') {
+      oldTimeout();
+    }
+
+    expect(frames.size).toBe(1);
+    drawFrame();
+    expect(transport.items).toHaveLength(1);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('keeps the boundary frame if a native timer fires early', () => {
+    initialize();
+    changeState('background');
+    changeState('active');
+    jest.spyOn(performance, 'now').mockReturnValueOnce(59_999).mockReturnValueOnce(60_000);
+    jest.advanceTimersByTime(60_001);
+    expect(jest.getTimerCount()).toBe(1);
+    const frame = Array.from(frames.values())[0];
+    frames.clear();
+    frame?.(60_000);
+
+    expect(transport.items).toHaveLength(1);
+    expect(transport.items[0]?.payload).toMatchObject({ values: { appStartDuration: 60_000, coldStart: 0 } });
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('expires the remaining wait after an early timer', () => {
+    initialize();
+    changeState('background');
+    changeState('active');
+    jest.spyOn(performance, 'now').mockReturnValueOnce(59_900).mockReturnValueOnce(60_001);
+    jest.advanceTimersByTime(60_000);
+    expect(frames.size).toBe(1);
+    jest.advanceTimersByTime(101);
+    expect(frames.size).toBe(0);
+    expect(jest.getTimerCount()).toBe(0);
+    expect(transport.items).toHaveLength(0);
+  });
+
+  it.each([NaN, 59_999])('stops waiting when the expiry clock fails or stalls at %s', (value) => {
+    initialize();
+    changeState('background');
+    changeState('active');
+    jest.spyOn(performance, 'now').mockReturnValueOnce(59_999).mockReturnValueOnce(value);
+    jest.advanceTimersByTime(60_002);
+    expect(frames.size).toBe(0);
+    expect(jest.getTimerCount()).toBe(0);
+    expect(transport.items).toHaveLength(0);
   });
 
   it('preserves a warm start of exactly one minute', () => {
@@ -132,6 +211,7 @@ describe('StartupInstrumentation', () => {
     frames.clear();
     frame?.(60_000);
 
+    expect(jest.getTimerCount()).toBe(0);
     expect(transport.items).toHaveLength(1);
     expect(transport.items[0]?.payload).toMatchObject({ values: { appStartDuration: 60_000, coldStart: 0 } });
   });

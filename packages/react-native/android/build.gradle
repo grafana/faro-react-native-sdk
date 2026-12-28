@@ -25,7 +25,12 @@ apply plugin: 'com.google.protobuf'
 
 android {
     namespace 'com.grafana.faro.reactnative'
-    compileSdkVersion 34
+    // Follow the consumer app's compileSdkVersion (react-native 0.89's fbjni
+    // requires >= 36), but never go below 34: our sources use API 33 symbols.
+    // The fallback only applies to apps whose root buildscript sets no
+    // compileSdkVersion.
+    def appCompileSdk = rootProject.ext.has('compileSdkVersion') ? rootProject.ext.get('compileSdkVersion') : 34
+    compileSdkVersion appCompileSdk instanceof Integer ? Math.max(appCompileSdk, 34) : appCompileSdk
 
     defaultConfig {
         minSdkVersion 21

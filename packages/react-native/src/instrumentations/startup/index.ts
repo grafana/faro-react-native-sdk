@@ -60,6 +60,7 @@ export class StartupInstrumentation extends BaseInstrumentation {
 
   private warmStartEligible = false;
   private warmStartFrame: ReturnType<typeof requestAnimationFrame> | undefined;
+  private warmStartTimer: ReturnType<typeof setTimeout> | undefined;
   private warmStartGeneration = 0;
   private coldStartTimer: ReturnType<typeof setTimeout> | undefined;
   private initializedApi: API | undefined;
@@ -144,12 +145,29 @@ export class StartupInstrumentation extends BaseInstrumentation {
         }
         const generation = this.warmStartGeneration;
 
+        // Native timers can fire early. Use the measurement clock and keep the deadline inclusive.
+        let lastCheck = resumeTimestamp;
+        const expire = () => {
+          if (generation !== this.warmStartGeneration || this.warmStartFrame === undefined) {
+            return;
+          }
+          const now = getMonotonicTime();
+          if (now !== undefined && now > lastCheck && now - resumeTimestamp <= MAX_STARTUP_DURATION_MS) {
+            lastCheck = now;
+            const remaining = MAX_STARTUP_DURATION_MS - (now - resumeTimestamp);
+            this.warmStartTimer = setTimeout(expire, Math.floor(remaining) + 1);
+            return;
+          }
+          this.cancelWarmStart();
+        };
+        this.warmStartTimer = setTimeout(expire, MAX_STARTUP_DURATION_MS);
         this.warmStartFrame = requestAnimationFrame(() => {
           if (generation !== this.warmStartGeneration) {
             return;
           }
           this.warmStartFrame = undefined;
           const endTimestamp = getMonotonicTime();
+          this.clearWarmStartTimer();
           if (endTimestamp === undefined) {
             return;
           }
@@ -169,9 +187,17 @@ export class StartupInstrumentation extends BaseInstrumentation {
     });
   }
 
+  private clearWarmStartTimer(): void {
+    if (this.warmStartTimer !== undefined) {
+      clearTimeout(this.warmStartTimer);
+      this.warmStartTimer = undefined;
+    }
+  }
+
   private cancelWarmStart(): void {
     // Invalidate callbacks that may already have been queued for delivery.
     this.warmStartGeneration++;
+    this.clearWarmStartTimer();
     if (this.warmStartFrame !== undefined) {
       global.cancelAnimationFrame(this.warmStartFrame);
       this.warmStartFrame = undefined;
