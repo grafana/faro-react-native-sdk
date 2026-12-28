@@ -17,7 +17,7 @@
     "@babel/runtime": "^7.28.4",
     "@grafana/faro-react-native": "link:../packages/react-native",
     "@grafana/faro-react-native-tracing": "link:../packages/react-native-tracing",
-    "@react-native-async-storage/async-storage": "^1.21.0",
+    "@react-native-async-storage/async-storage": "^2.0.0",
     "@react-native-community/netinfo": "^11.4.1",
     "@react-native/new-app-screen": "0.89.1",
     "@react-navigation/native": "^7.5.1",
