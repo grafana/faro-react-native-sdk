@@ -34,5 +34,8 @@ jobs:
           allow-dependencies-licenses: >-
             pkg:gem/json,
             pkg:gem/concurrent-ruby,
+            pkg:gem/bigdecimal,
+            pkg:gem/drb,
+            pkg:gem/uri,
             pkg:githubactions/grafana/shared-workflows/actions/create-github-app-token,
             pkg:githubactions/grafana/shared-workflows/actions/send-slack-message
