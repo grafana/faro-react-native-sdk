@@ -1844,7 +1844,7 @@ __metadata:
     "@babel/runtime": "npm:^7.28.4"
     "@grafana/faro-react-native": "link:../packages/react-native"
     "@grafana/faro-react-native-tracing": "link:../packages/react-native-tracing"
-    "@react-native-async-storage/async-storage": "npm:^1.21.0"
+    "@react-native-async-storage/async-storage": "npm:^2.0.0"
     "@react-native-community/cli": "npm:21.1.2"
     "@react-native-community/netinfo": "npm:^11.4.1"
     "@react-native/babel-preset": "npm:0.89.1"
@@ -1913,7 +1913,7 @@ __metadata:
   resolution: "@grafana/faro-react-native@workspace:packages/react-native"
   dependencies:
     "@grafana/faro-core": "npm:^2.8.2"
-    "@react-native-async-storage/async-storage": "npm:^1.21.0"
+    "@react-native-async-storage/async-storage": "npm:^2.0.0"
     "@types/node": "npm:24.19.5"
     "@types/react": "npm:19.3.4"
     "@types/react-test-renderer": "npm:19.3.1"
@@ -3659,14 +3659,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@react-native-async-storage/async-storage@npm:^1.21.0":
-  version: 1.24.0
-  resolution: "@react-native-async-storage/async-storage@npm:1.24.0"
+"@react-native-async-storage/async-storage@npm:^2.0.0":
+  version: 2.2.1
+  resolution: "@react-native-async-storage/async-storage@npm:2.2.1"
   dependencies:
     merge-options: "npm:^3.0.4"
   peerDependencies:
-    react-native: ^0.0.0-0 || >=0.60 <1.0
-  checksum: 10c0/cad2098ef84251f2ab8ebc07b750e585a20ac7ca07f26e5441e957a76f2b66f01d10ef5fbddb63d675431377b31beb5208548093e1eb17d262d2184b51133f4d
+    react-native: ^0.0.0-0 || >=0.65 <1.0
+  checksum: 10c0/f82d5b731ecc4524aa87bc45179b321d7c8c869a485214d8262304f95db1536f6afdb65614e3c79fbde0acba9f49ba7a0201d825d3aeb7b56bda16cec423fc15
   languageName: node
   linkType: hard
 
