@@ -1,6 +1,7 @@
 import { defaultGlobalObjectKey, defaultUnpatchedConsole } from '@grafana/faro-core';
 import type { Config, MetaApp } from '@grafana/faro-core';
 
+import { withExceptionDefaults } from '../instrumentations/errors/exceptionPayload';
 import { getStackFramesFromError } from '../instrumentations/errors/stackTraceParser';
 import type { PreloadedMobileMeta } from '../instrumentations/session/sessionAttributes';
 import { defaultSessionTrackingConfig } from '../instrumentations/session/sessionManager/sessionConstants';
@@ -191,7 +192,7 @@ export function makeRNConfig(
     transports,
     ignoreUrls: config.ignoreUrls ?? [],
     ignoreErrors: config.ignoreErrors,
-    beforeSend: config.beforeSend,
+    beforeSend: withExceptionDefaults(config.beforeSend),
     preserveOriginalError: config.preserveOriginalError,
     userActionsInstrumentation: config.userActionsOptions,
     consoleInstrumentation: config.consoleCaptureOptions,

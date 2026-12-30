@@ -221,6 +221,27 @@ retries reports for up to seven days, while PLCrashReporter keeps one pending iO
 session continues to identify live telemetry. If the original session context is unavailable, the recovered
 crash is skipped rather than assigned to the newly started session.
 
+Every exception has a `category` field. It replaces the deprecated `fatal` field, which the SDK no longer sends:
+
+| `category`        | Sent for                                                                                  |
+| ----------------- | ----------------------------------------------------------------------------------------- |
+| `crash`           | Native crashes from the previous launch                                                   |
+| `hang`            | ANRs: `type=ANR` from the watchdog, `type=ANRKill` when the OS ended the app after an ANR |
+| `os_kill`         | Android low-memory and excessive-resource-use kills while the app was in use              |
+| `unhandled_error` | Errors that reach the global handler, fatal or not, and unhandled promise rejections      |
+| `handled_error`   | Errors that the app reports, such as with `faro.api.pushError`, and `console.error` calls |
+
+The exception `type` is the exception class or signal, such as `TypeError`, `java.lang.IllegalStateException` or
+`SIGSEGV`. An OS kill has the type `LowMemoryKill` or `ExcessiveResourceUsageKill`, and no message or stack. On
+Android and iOS, the native stack is sent as text in `stacktrace.raw`. The `anr` measurement is no longer sent.
+
+`ANR` and `ANRKill` have the message `Application Not Responding`. The Android description, such as
+`Input dispatching timed out`, is in `context.description`. `anrTracking` sends the watchdog `ANR` of the running
+app. If the app ends before it sends a watchdog `ANR`, `enableCrashReporting` sends it on the next launch. It also
+sends `ANRKill` on the next launch. Both are sent like a recovered crash: with the session and timestamp of the
+process that hung. Without `enableCrashReporting`, or without the session of that process, they are not sent.
+An `ANRKill` is sent even when Android recorded no stack for it.
+
 ### React Integration
 
 - **Error Boundary** - Catch and report React component errors with `FaroErrorBoundary`
@@ -735,10 +756,8 @@ initializeFaro({
   - Extracts function name, filename, line number, and column number
   - Handles platform-specific stack trace formats (iOS/Android)
 
-- **Platform Context**: Automatically includes platform information with every error:
-  - Platform OS (ios/android)
-  - Platform version
-  - JavaScript engine (Hermes detection)
+- **Platform Context**: Automatically includes the JavaScript engine (Hermes detection) with every error. The
+  OS name and version are in `meta.os`.
 
 - **Error Deduplication**: Prevents duplicate error reports
   - Tracks errors by message and stack trace
@@ -772,9 +791,7 @@ Every error report includes:
 
 ```tsx
 {
-  platform: "ios",           // or "android"
-  platformVersion: "17.0",   // iOS/Android version
-  isHermes: "true"          // JavaScript engine
+  isHermes: 'true'; // JavaScript engine
 }
 ```
 

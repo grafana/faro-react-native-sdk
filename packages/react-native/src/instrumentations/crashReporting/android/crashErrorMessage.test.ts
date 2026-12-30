@@ -3,7 +3,9 @@ import type { CrashReport } from '../types';
 import {
   buildFallbackCrashMessage,
   isAnrTimeoutDescription,
+  osKillType,
   resolveCrashErrorMessage,
+  resolveCrashType,
   shouldSkipCrashReport,
   shouldSkipLowSignalCrashReport,
 } from './crashErrorMessage';
@@ -133,6 +135,29 @@ describe('shouldSkipCrashReport', () => {
     ).toBe(true);
   });
 
+  it('keeps an ANR kill with or without a stack', () => {
+    const anrDescription =
+      'Input dispatching timed out (com.example.app/com.example.app.MainActivity is not responding. Waited 5002ms for FocusEvent)';
+
+    expect(shouldSkipCrashReport({ ...baseCrash, reason: 'ANR', description: anrDescription })).toBe(false);
+    expect(shouldSkipCrashReport({ ...baseCrash, reason: 'ANR', description: undefined, trace: undefined })).toBe(
+      false
+    );
+  });
+
+  it('keeps a saved watchdog ANR only with a blocked main-thread stack', () => {
+    const watchdogAnr = { ...baseCrash, reason: undefined, source: 'ANRTracker' };
+
+    expect(shouldSkipCrashReport({ ...watchdogAnr, trace: '    at com.example.Foo.bar(Foo.kt:1)' })).toBe(false);
+    expect(shouldSkipCrashReport({ ...watchdogAnr, trace: undefined })).toBe(true);
+    expect(
+      shouldSkipCrashReport({
+        ...watchdogAnr,
+        trace: '    at com.grafana.faro.reactnative.FaroUncaughtExceptionHandler.uncaughtException(X.kt:1)',
+      })
+    ).toBe(true);
+  });
+
   it('does not skip real crashes with Java exception descriptions', () => {
     expect(
       shouldSkipCrashReport({
@@ -210,5 +235,49 @@ describe('buildFallbackCrashMessage', () => {
     expect(buildFallbackCrashMessage({ ...baseCrash, reason: 'CRASH_NATIVE' })).toBe(
       'CRASH_NATIVE: Application crash (Native), status: 0'
     );
+  });
+});
+
+describe('resolveCrashType', () => {
+  const parsed = (exceptionType?: string): ParsedAndroidCrashTrace => ({
+    exceptionType,
+    jsFrames: [],
+    frames: [],
+    nativeFrames: [],
+  });
+
+  it('uses the exception class from the trace', () => {
+    expect(resolveCrashType(baseCrash, parsed('java.lang.NullPointerException'))).toBe(
+      'java.lang.NullPointerException'
+    );
+  });
+
+  it('uses the exception class from the description when the trace has none', () => {
+    expect(
+      resolveCrashType({ ...baseCrash, description: 'java.lang.IllegalStateException: boom' }, parsed(undefined))
+    ).toBe('java.lang.IllegalStateException');
+  });
+
+  it('uses the signal name of a native crash', () => {
+    expect(resolveCrashType({ ...baseCrash, reason: 'CRASH_NATIVE', signal: 'SIGSEGV (11)' }, null)).toBe('SIGSEGV');
+  });
+
+  it('falls back to Error, never to crash', () => {
+    expect(resolveCrashType({ ...baseCrash, description: 'Application crash' }, null)).toBe('Error');
+  });
+});
+
+describe('osKillType', () => {
+  it.each([
+    ['LOW_MEMORY', 'LowMemoryKill'],
+    ['EXCESSIVE_RESOURCE_USAGE', 'ExcessiveResourceUsageKill'],
+    ['CRASH', undefined],
+    ['CRASH_NATIVE', undefined],
+  ])('maps %s to %s', (reason, type) => {
+    expect(osKillType({ ...baseCrash, reason })).toBe(type);
+  });
+
+  it('keeps a trace-less OS kill with a generic description', () => {
+    expect(shouldSkipCrashReport({ ...baseCrash, reason: 'LOW_MEMORY', description: 'Application crash' })).toBe(false);
   });
 });

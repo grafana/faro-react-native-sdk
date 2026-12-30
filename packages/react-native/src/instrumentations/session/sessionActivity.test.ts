@@ -55,14 +55,20 @@ describe('session activity classification', () => {
     expect(classifySessionActivity(transportItem)).toBe(SessionActivityKind.Passive);
   });
 
-  it('recognizes a fatal crash recovered from a previous session', () => {
-    const recoveredCrash = item(
-      TransportItemType.EXCEPTION,
-      { fatal: true, type: 'crash', value: 'native crash' },
-      'previous'
-    );
+  it.each([
+    ['a crash', { category: 'crash', type: 'java.lang.IllegalStateException', value: 'native crash' }],
+    ['an ANR kill', { category: 'hang', type: 'ANRKill', value: 'Application Not Responding' }],
+    ['an OS kill', { category: 'os_kill', type: 'LowMemoryKill' }],
+  ])('recognizes %s recovered from a previous session', (_name, payload) => {
+    const recoveredCrash = item(TransportItemType.EXCEPTION, payload, 'previous');
 
     expect(isRecoveredCrashItem(recoveredCrash, 'current')).toBe(true);
     expect(isRecoveredCrashItem(recoveredCrash, 'previous')).toBe(false);
+  });
+
+  it('does not treat a handled error from another session as a recovered crash', () => {
+    const handledError = item(TransportItemType.EXCEPTION, { category: 'handled_error', type: 'Error' }, 'previous');
+
+    expect(isRecoveredCrashItem(handledError, 'current')).toBe(false);
   });
 });

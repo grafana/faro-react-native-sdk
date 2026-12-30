@@ -40,9 +40,9 @@ export interface ANREvent {
    */
   duration: number;
 
-  /** Human-readable ANR description from ApplicationExitInfo when available. */
+  /** Human-readable ANR description, when native has one. Sent in `context.description`. */
   description?: string;
 
-  /** `AppExitInfo` (preferred) or `ANRTracker` (fallback). */
+  /** Detection source, such as `ANRTracker`. */
   source?: string;
 }

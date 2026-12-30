@@ -1,19 +1,24 @@
 import { NativeModules } from 'react-native';
 
 import { BaseInstrumentation } from '@grafana/faro-core';
-import type { ExceptionStackFrame, TransportItem } from '@grafana/faro-core';
+import type { ExceptionStackFrame } from '@grafana/faro-core';
+
+import { ExceptionCategory, type ExceptionCategoryType } from '../errors/const';
+import { pushException, type PushExceptionOptions } from '../errors/exceptionPayload';
 
 import { looksLikeNativeTombstoneTrace } from './android/nativeTombstoneTrace';
 import { omitRelaunchDeviceState } from './omitRelaunchDeviceState';
 import type { CrashReport, CrashReportingOptions } from './types';
 
-interface CrashReportDetails {
+export interface CrashReportDetails {
+  category: ExceptionCategoryType;
   context: Record<string, string>;
+  /** Empty for an OS kill, which has no message. */
   errorMessage: string;
+  rawStacktrace?: string;
   stackFrames: ExceptionStackFrame[];
+  type: string;
 }
-
-type UserActionWithBuffer = { addItem?: (item: TransportItem) => boolean };
 
 /**
  * Abstract base class for platform-specific crash reporting implementations.
@@ -69,6 +74,11 @@ export abstract class BaseCrashReportingInstrumentation extends BaseInstrumentat
   protected abstract resolveCrashErrorMessage(crash: CrashReport, parsedTrace: any | null): string;
 
   /**
+   * Platform-specific: Resolve the exception `type`: the exception class or signal, never `crash`.
+   */
+  protected abstract resolveCrashType(crash: CrashReport, parsedTrace: any | null): string;
+
+  /**
    * Platform-specific: Determine if a crash report should be skipped.
    */
   protected abstract shouldSkipCrashReport(crash: CrashReport): boolean;
@@ -92,6 +102,14 @@ export abstract class BaseCrashReportingInstrumentation extends BaseInstrumentat
    * Platform-specific: Get warning message when trace is unavailable.
    */
   protected abstract getTraceUnavailableWarning(): string;
+
+  /**
+   * Platform-specific: The reserved `type` when the OS ended the app for a resource reason, such as
+   * `LowMemoryKill`. Such a report is an OS kill, not a crash.
+   */
+  protected getOsKillType(_crash: CrashReport): string | undefined {
+    return undefined;
+  }
 
   protected prepareCrashReporting(_nativeModule: typeof NativeModules.FaroReactNativeModule): void | Promise<void> {
     // Optional platform-specific setup.
@@ -201,13 +219,13 @@ export abstract class BaseCrashReportingInstrumentation extends BaseInstrumentat
         } catch (parseError) {
           this.logError('Failed to parse crash report JSON', parseError);
           this.pushCrashError(new Error('Application crash (parse error)'), {
+            category: ExceptionCategory.CRASH,
             context: {
               mechanism: 'crash',
               parseError: String(parseError),
               raw: crashJson.substring(0, 500),
             },
-            fatal: true,
-            type: 'crash',
+            type: 'Error',
           });
         }
       }
@@ -217,39 +235,22 @@ export abstract class BaseCrashReportingInstrumentation extends BaseInstrumentat
   }
 
   protected buildCrashReportDetails(crash: CrashReport): CrashReportDetails {
+    const context = this.buildCrashContext(crash);
+
+    const osKillType = this.getOsKillType(crash);
+    if (osKillType) {
+      return {
+        category: ExceptionCategory.OS_KILL,
+        context,
+        errorMessage: '',
+        stackFrames: [],
+        type: osKillType,
+      };
+    }
+
     // Platform-specific parsing
     const parsedTrace = crash.trace ? this.parseCrashTrace(crash.trace) : null;
     const errorMessage = this.resolveCrashErrorMessage(crash, parsedTrace).trim() || 'Application crash';
-
-    // Build context from crash data
-    const context: Record<string, string> = {
-      mechanism: 'crash',
-    };
-
-    if (crash.trace) {
-      context['trace'] = crash.trace;
-    }
-    if (crash.signal) {
-      context['signal'] = crash.signal;
-    }
-    if (crash.reason) {
-      context['reason'] = crash.reason;
-    }
-    if (crash.timestamp) {
-      context['timestamp'] = String(crash.timestamp);
-    }
-    if (crash.description) {
-      context['description'] = crash.description;
-    }
-    if (crash.processName) {
-      context['processName'] = crash.processName;
-    }
-    if (crash.pid) {
-      context['pid'] = String(crash.pid);
-    }
-    if (crash.importance !== undefined) {
-      context['importance'] = String(crash.importance);
-    }
 
     // Platform-specific context
     this.buildPlatformContext(parsedTrace, context);
@@ -273,49 +274,64 @@ export abstract class BaseCrashReportingInstrumentation extends BaseInstrumentat
     }
 
     return {
+      category: ExceptionCategory.CRASH,
       context,
       errorMessage,
+      rawStacktrace: crash.trace,
       stackFrames,
+      type: this.resolveCrashType(crash, parsedTrace),
     };
+  }
+
+  protected buildCrashContext(crash: CrashReport): Record<string, string> {
+    const context: Record<string, string> = {
+      mechanism: 'crash',
+    };
+
+    if (crash.signal) {
+      context['signal'] = crash.signal;
+    }
+    if (crash.reason) {
+      context['reason'] = crash.reason;
+    }
+    if (crash.timestamp) {
+      context['timestamp'] = String(crash.timestamp);
+    }
+    if (crash.description) {
+      context['description'] = crash.description;
+    }
+    if (crash.processName) {
+      context['processName'] = crash.processName;
+    }
+    if (crash.pid) {
+      context['pid'] = String(crash.pid);
+    }
+    if (crash.importance !== undefined) {
+      context['importance'] = String(crash.importance);
+    }
+
+    return context;
   }
 
   /**
    * Pushes a crash from a previous launch. The push builds the item from the live meta, which holds
    * the relaunch's dynamic device and network values, so they are removed before the item is sent.
-   *
-   * During an active user action faro-core buffers the item and sends it later, so the buffer
-   * entry point is wrapped too. `addItem` is not part of faro-core's public types.
    */
-  protected pushCrashError(error: Error, options: Parameters<typeof this.api.pushError>[1]): void {
-    const execute = this.transports.execute;
-    this.transports.execute = (item) => execute(omitRelaunchDeviceState(item));
-
-    const action = this.api.getActiveUserAction() as UserActionWithBuffer | undefined;
-    const addItem = action?.addItem;
-    if (action && typeof addItem === 'function') {
-      action.addItem = (item) => addItem.call(action, omitRelaunchDeviceState(item));
-    }
-
-    try {
-      this.api.pushError(error, options);
-    } finally {
-      this.transports.execute = execute;
-      if (action && typeof addItem === 'function') {
-        action.addItem = addItem;
-      }
-    }
+  protected pushCrashError(error: Error, options: PushExceptionOptions): void {
+    pushException(this.api, this.transports, error, options, omitRelaunchDeviceState);
   }
 
   protected sendCrashReport(crash: CrashReport): void {
-    const { context, errorMessage, stackFrames } = this.buildCrashReportDetails(crash);
+    const { category, context, errorMessage, rawStacktrace, stackFrames, type } = this.buildCrashReportDetails(crash);
     const error = new Error(errorMessage);
     error.stack = undefined;
 
     this.pushCrashError(error, {
+      category,
       stackFrames,
       context,
-      type: 'crash',
-      fatal: true,
+      rawStacktrace,
+      type,
     });
 
     this.logDebug(`Sent crash report: ${errorMessage}`);

@@ -5,7 +5,12 @@ import { SamplingRate } from '../../config/sampling';
 import { SessionInstrumentation } from '../session';
 import { VolatileSessionsManager } from '../session/sessionManager/VolatileSessionManager';
 
+import type { ExceptionPayload } from './exceptionPayload';
 import { ErrorsInstrumentation } from './index';
+
+function category(item: TransportItem | undefined): unknown {
+  return (item?.payload as ExceptionPayload | undefined)?.category;
+}
 
 // Mock React Native's global error handler
 const mockGlobal = global as any;
@@ -82,7 +87,8 @@ describe('ErrorsInstrumentation', () => {
       expect(item.payload.type).toBe('Error');
       expect(item.payload.value).toBe('Test error');
       expect(item.payload.context?.mechanism).toBe('uncaught');
-      expect(item.payload.fatal).toBe(false);
+      expect(category(item)).toBe('unhandled_error');
+      expect(item.payload).not.toHaveProperty('fatal');
     });
 
     it('should include mechanism in context and use error.name for type (TypeError)', () => {
@@ -109,7 +115,7 @@ describe('ErrorsInstrumentation', () => {
       expect(item.payload.context?.mechanism).toBe('uncaught');
     });
 
-    it('should use the React Native fatal signal for global JavaScript errors', () => {
+    it('reports a fatal global JavaScript error as an unhandled error', () => {
       const transport = new MockTransport();
       let errorHandler: any;
 
@@ -129,8 +135,11 @@ describe('ErrorsInstrumentation', () => {
 
       expect(transport.items).toHaveLength(1);
       const item = transport.items[0] as TransportItem<ExceptionEvent>;
-      expect(item.payload.fatal).toBe(true);
+      expect(category(item)).toBe('unhandled_error');
+      expect(item.payload).not.toHaveProperty('fatal');
       expect(item.payload.context?.isFatal).toBeUndefined();
+      expect(item.payload.context).not.toHaveProperty('platform');
+      expect(item.payload.context).not.toHaveProperty('platformVersion');
     });
 
     it('should call original error handler', () => {
@@ -405,7 +414,8 @@ describe('ErrorsInstrumentation', () => {
       expect(item.payload.value).toContain('Unhandled Promise Rejection');
       expect(item.payload.value).toContain('String rejection');
       expect(item.payload.context?.mechanism).toBe('unhandledrejection');
-      expect(item.payload.fatal).toBe(false);
+      expect(category(item)).toBe('unhandled_error');
+      expect(item.payload).not.toHaveProperty('fatal');
     });
 
     it('should use actual error type for Error rejections with mechanism', () => {
@@ -676,7 +686,7 @@ describe('ErrorsInstrumentation', () => {
       setupResult.throwError(new Error('fatal'), true);
 
       expect(setupResult.sentBeforeOriginalHandler()?.map((item) => item.payload)).toEqual([
-        expect.objectContaining({ value: 'fatal', fatal: true }),
+        expect.objectContaining({ value: 'fatal', category: 'unhandled_error' }),
       ]);
       jest.advanceTimersByTime(batching.sendTimeout * 2);
       expect(exceptions(setupResult.transport)).toHaveLength(1);

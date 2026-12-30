@@ -3,7 +3,7 @@ import { VERSION } from '@grafana/faro-core';
 import { RecoveredCrashReportingInstrumentation } from '../RecoveredCrashReportingInstrumentation';
 import type { CrashReport } from '../types';
 
-import { resolveCrashErrorMessage, shouldSkipCrashReport } from './crashErrorMessage';
+import { resolveCrashErrorMessage, resolveCrashType, shouldSkipCrashReport } from './crashErrorMessage';
 import { type ParsedIosCrashTrace, parseIosCrashTrace } from './parseIosCrashTrace';
 
 /**
@@ -30,6 +30,10 @@ export class IosCrashReportingInstrumentation extends RecoveredCrashReportingIns
 
   protected resolveCrashErrorMessage(crash: CrashReport, parsedTrace: ParsedIosCrashTrace | null): string {
     return resolveCrashErrorMessage(crash, parsedTrace);
+  }
+
+  protected resolveCrashType(crash: CrashReport, parsedTrace: ParsedIosCrashTrace | null): string {
+    return resolveCrashType(crash, parsedTrace);
   }
 
   protected shouldSkipCrashReport(crash: CrashReport): boolean {

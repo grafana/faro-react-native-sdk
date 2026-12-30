@@ -324,11 +324,11 @@ describe('SessionInstrumentation beforeSend hook', () => {
         },
       },
       payload: {
-        type: 'crash',
+        type: 'java.lang.IllegalStateException',
+        category: 'crash',
         value: 'native crash',
-        fatal: true,
         timestamp: new Date().toISOString(),
-      },
+      } as TransportItem['payload'],
     };
 
     faro.transports.execute(recoveredCrash);
@@ -357,11 +357,11 @@ describe('SessionInstrumentation beforeSend hook', () => {
       type: TransportItemType.EXCEPTION,
       meta: { session: { id: 'crashed-session' } },
       payload: {
-        type: 'crash',
+        type: 'java.lang.IllegalStateException',
+        category: 'crash',
         value: 'native crash',
-        fatal: true,
         timestamp: new Date().toISOString(),
-      },
+      } as TransportItem['payload'],
     };
 
     faro.transports.execute(recoveredCrash);

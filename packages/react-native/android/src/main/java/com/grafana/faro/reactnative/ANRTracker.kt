@@ -237,6 +237,10 @@ class ANRTracker : Thread("ANRTracker") {
                 put("stacktrace", stackTraceStr.toString())
                 put("duration", timeout)
                 put("source", "ANRTracker")
+                // Identifies the process, so the next launch can send it with this process's session.
+                put("pid", android.os.Process.myPid())
+                put("processStartMs", FaroCrashSessionStore.currentProcessStartMs)
+                applicationContext?.let { put("processName", FaroCrashSessionStore.currentProcessName(it)) }
             }
             
             val payload = anrInfo.toString()

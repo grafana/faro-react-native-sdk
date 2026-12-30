@@ -3,7 +3,8 @@ import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 import { BaseInstrumentation, VERSION } from '@grafana/faro-core';
 
 import { normalizeJavaStackTraceForRetrace, parseAndroidCrashTrace } from '../crashReporting/android';
-import { ErrorMechanism } from '../errors/const';
+import { ANR_EXCEPTION_VALUE, ANR_TYPE, ErrorMechanism, ExceptionCategory } from '../errors/const';
+import { pushException } from '../errors/exceptionPayload';
 
 import { isInvalidAnrCaptureStack } from './anrStack';
 import type { ANREvent, ANRInstrumentationOptions } from './types';
@@ -19,21 +20,14 @@ const DEFAULT_TIMEOUT = 5000;
  */
 const DEFAULT_POLLING_INTERVAL = 10000;
 
-/** Aligns with native FaroAnrCache.MAX_TIMESTAMP_DELTA_MS */
-const TIMESTAMP_DEDUP_WINDOW_MS = 10_000;
-
-/** ApplicationExitInfo ANR traces (Android 11 / API 30+). */
-const APP_EXIT_INFO_MIN_SDK = 30;
-
 /**
  * ANR (Application Not Responding) Detection Instrumentation.
  *
- * On Android 11+, historical ANRs are read from ApplicationExitInfo (Sentry AnrV2
- * style) on the next launch. ANRTracker remains a pre-API-30 fallback and a
- * persistence backup when the OS trace stream is empty.
- *
- * ANRs stay out of CrashReportingInstrumentation so they are not replayed as
- * generic previous-session `crash` rows with empty messages.
+ * The ANRTracker watchdog reports a blocked main thread as `type=ANR` with `category=hang`.
+ * This instrumentation sends the ANRs of the current process. Crash reporting sends, on the next
+ * launch and with the session of the process that hung, an ANR that the process saved but did not
+ * deliver, and the ApplicationExitInfo record of an ANR kill as `type=ANRKill`. One stall can
+ * produce both an `ANR` and an `ANRKill`; the receiver removes the duplicate.
  */
 export class ANRInstrumentation extends BaseInstrumentation {
   readonly name = '@grafana/faro-react-native:instrumentation-anr';
@@ -42,8 +36,8 @@ export class ANRInstrumentation extends BaseInstrumentation {
   private readonly options: Required<ANRInstrumentationOptions>;
   private pollingIntervalId: ReturnType<typeof setInterval> | null = null;
   private anrEventSubscription: ReturnType<NativeEventEmitter['addListener']> | null = null;
-  private readonly reportedAnrTimestamps = new Set<number>();
-  private readonly preferAppExitInfoAnr: boolean;
+  // The live event and the pending-cache poll can deliver the same tracker record.
+  private readonly reportedTrackerAnrTimestamps = new Set<number>();
 
   constructor(options: ANRInstrumentationOptions = {}) {
     super();
@@ -51,7 +45,6 @@ export class ANRInstrumentation extends BaseInstrumentation {
       timeout: options.timeout ?? DEFAULT_TIMEOUT,
       pollingInterval: options.pollingInterval ?? DEFAULT_POLLING_INTERVAL,
     };
-    this.preferAppExitInfoAnr = Platform.OS === 'android' && Number(Platform.Version) >= APP_EXIT_INFO_MIN_SDK;
   }
 
   initialize(): void {
@@ -68,7 +61,7 @@ export class ANRInstrumentation extends BaseInstrumentation {
 
     this.logDebug('Initializing ANR detection instrumentation');
 
-    void this.drainAllAnrSources(nativeModule);
+    void this.drainPendingANRs(nativeModule);
 
     this.startNativeTracking(nativeModule);
 
@@ -113,53 +106,6 @@ export class ANRInstrumentation extends BaseInstrumentation {
     }
   }
 
-  private async drainAllAnrSources(nativeModule: typeof NativeModules.FaroReactNativeModule): Promise<void> {
-    await this.drainHistoricalAnrs(nativeModule);
-    await this.drainPendingANRs(nativeModule);
-  }
-
-  private async drainHistoricalAnrs(nativeModule: typeof NativeModules.FaroReactNativeModule): Promise<void> {
-    if (typeof nativeModule.getHistoricalAnrReports !== 'function') {
-      return;
-    }
-
-    try {
-      const anrList = (await nativeModule.getHistoricalAnrReports()) as string[] | null;
-      if (!anrList?.length) {
-        return;
-      }
-
-      const ackTimestamps: number[] = [];
-      let reportedCount = 0;
-
-      for (const anrJson of anrList) {
-        try {
-          const anr = JSON.parse(anrJson) as ANREvent;
-          if (this.reportANRIfNew(anr)) {
-            reportedCount += 1;
-          }
-          ackTimestamps.push(anr.timestamp);
-          await this.acknowledgeNearbyPendingAnrs(nativeModule, anr.timestamp);
-        } catch (error) {
-          this.logError('Failed to parse historical ANR report', error);
-        }
-      }
-
-      if (reportedCount > 0) {
-        this.api.pushMeasurement(
-          {
-            type: 'anr',
-            values: { anr_count: reportedCount },
-          },
-          { skipDedupe: true }
-        );
-        this.logDebug(`Reported ${reportedCount} historical ANR event(s) from ApplicationExitInfo`);
-      }
-    } catch (error) {
-      this.logError('Failed to drain historical ANRs', error);
-    }
-  }
-
   private async drainPendingANRs(nativeModule: typeof NativeModules.FaroReactNativeModule): Promise<void> {
     const anrList = await this.fetchPendingANRs(nativeModule);
     if (!anrList?.length) {
@@ -176,27 +122,7 @@ export class ANRInstrumentation extends BaseInstrumentation {
   ): Promise<void> {
     try {
       const anr = JSON.parse(anrJson) as ANREvent;
-
-      if (this.preferAppExitInfoAnr) {
-        // Process death + ApplicationExitInfo on next launch delivers the main-thread dump.
-        this.logDebug('Deferring live ANR to ApplicationExitInfo on next launch');
-        return;
-      }
-
-      if (!this.shouldReportTrackerAnr(anr)) {
-        await this.acknowledgeANRs(nativeModule, [anr.timestamp]);
-        return;
-      }
-
-      if (this.reportANRIfNew(anr)) {
-        this.api.pushMeasurement(
-          {
-            type: 'anr',
-            values: { anr_count: 1 },
-          },
-          { skipDedupe: true }
-        );
-      }
+      this.reportTrackerAnr(anr);
       await this.acknowledgeANRs(nativeModule, [anr.timestamp]);
     } catch (error) {
       this.logError('Failed to parse native ANR event', error);
@@ -234,70 +160,29 @@ export class ANRInstrumentation extends BaseInstrumentation {
     }
   }
 
-  private async acknowledgeNearbyPendingAnrs(
-    nativeModule: typeof NativeModules.FaroReactNativeModule,
-    exitTimestamp: number
-  ): Promise<void> {
-    const pending = await this.fetchPendingANRs(nativeModule);
-    if (!pending?.length) {
-      return;
-    }
-
-    const ackTimestamps: number[] = [];
-    for (const anrJson of pending) {
-      try {
-        const anr = JSON.parse(anrJson) as ANREvent;
-        if (this.isNearbyTimestamp(anr.timestamp, exitTimestamp)) {
-          ackTimestamps.push(anr.timestamp);
-        }
-      } catch {
-        // ignore malformed cache entries
-      }
-    }
-
-    if (ackTimestamps.length > 0) {
-      await this.acknowledgeANRs(nativeModule, ackTimestamps);
-    }
-  }
-
   private async reportAndAcknowledgePendingANRs(
     nativeModule: typeof NativeModules.FaroReactNativeModule,
     anrList: string[]
   ): Promise<void> {
     const ackTimestamps: number[] = [];
-    let reportedCount = 0;
 
     for (const anrJson of anrList) {
       try {
         const anr = JSON.parse(anrJson) as ANREvent;
-
-        if (this.shouldReportTrackerAnr(anr) && this.reportANRIfNew(anr)) {
-          reportedCount += 1;
-        }
-
+        this.reportTrackerAnr(anr);
         ackTimestamps.push(anr.timestamp);
       } catch {
-        const error = new Error('ANR (Application Not Responding)');
+        const error = new Error(ANR_EXCEPTION_VALUE);
         error.stack = undefined;
-        this.api.pushError(error, {
+        pushException(this.api, this.transports, error, {
+          category: ExceptionCategory.HANG,
           context: {
             mechanism: ErrorMechanism.ANR,
             raw: anrJson,
           },
-          fatal: true,
-          type: 'ANR',
+          type: ANR_TYPE,
         });
       }
-    }
-
-    if (reportedCount > 0) {
-      this.api.pushMeasurement(
-        {
-          type: 'anr',
-          values: { anr_count: reportedCount },
-        },
-        { skipDedupe: true }
-      );
     }
 
     if (ackTimestamps.length > 0) {
@@ -305,61 +190,23 @@ export class ANRInstrumentation extends BaseInstrumentation {
     }
   }
 
-  private shouldReportTrackerAnr(anr: ANREvent): boolean {
-    if (this.isNearbyReportedTimestamp(anr.timestamp)) {
-      return false;
+  private reportTrackerAnr(anr: ANREvent): void {
+    if (this.reportedTrackerAnrTimestamps.has(anr.timestamp)) {
+      return;
     }
 
-    if (isInvalidAnrCaptureStack(anr.stacktrace)) {
-      return false;
+    this.reportedTrackerAnrTimestamps.add(anr.timestamp);
+
+    // A watchdog ANR needs the blocked main-thread stack.
+    const stack = anr.stacktrace?.trim();
+    if (!stack || isInvalidAnrCaptureStack(stack)) {
+      return;
     }
 
-    // On API 30+, ApplicationExitInfo is preferred on launch; tracker pending entries
-    // are reported only when historical did not already cover the same incident.
-    return true;
-  }
+    const traceForRetrace = normalizeJavaStackTraceForRetrace(stack);
+    const parsed = parseAndroidCrashTrace(traceForRetrace);
 
-  private reportANRIfNew(anr: ANREvent): boolean {
-    if (this.isNearbyReportedTimestamp(anr.timestamp)) {
-      return false;
-    }
-
-    if (isInvalidAnrCaptureStack(anr.stacktrace)) {
-      return false;
-    }
-
-    this.rememberReportedTimestamp(anr.timestamp);
-    this.reportANR(anr);
-    return true;
-  }
-
-  private rememberReportedTimestamp(timestamp: number): void {
-    this.reportedAnrTimestamps.add(timestamp);
-  }
-
-  private isNearbyReportedTimestamp(timestamp: number): boolean {
-    for (const reported of Array.from(this.reportedAnrTimestamps)) {
-      if (this.isNearbyTimestamp(timestamp, reported)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  private isNearbyTimestamp(a: number, b: number): boolean {
-    if (a <= 0 || b <= 0) {
-      return false;
-    }
-    return Math.abs(a - b) <= TIMESTAMP_DEDUP_WINDOW_MS;
-  }
-
-  private reportANR(anr: ANREvent): void {
-    const rawStacktrace = anr.stacktrace?.trim() ?? '';
-    const traceForRetrace = rawStacktrace ? normalizeJavaStackTraceForRetrace(rawStacktrace) : '';
-    const parsed = traceForRetrace ? parseAndroidCrashTrace(traceForRetrace) : null;
-
-    const message = anr.description?.trim() || 'ANR (Application Not Responding)';
-    const error = new Error(message);
+    const error = new Error(ANR_EXCEPTION_VALUE);
     error.stack = undefined;
 
     const context: Record<string, string> = {
@@ -367,22 +214,24 @@ export class ANRInstrumentation extends BaseInstrumentation {
       mechanism: ErrorMechanism.ANR,
       timestamp: String(anr.timestamp),
     };
+    const description = anr.description?.trim();
+    if (description) {
+      context['description'] = description;
+    }
     if (anr.source) {
       context['source'] = anr.source;
     }
-    if (traceForRetrace) {
-      context['stacktrace'] = traceForRetrace;
-    }
 
     const stackFrames = parsed?.frames ?? [];
-    if (!stackFrames.length && rawStacktrace) {
+    if (!stackFrames.length) {
       this.logWarn('ANR main-thread stack present but no Java/Kotlin frames parsed');
     }
 
-    this.api.pushError(error, {
-      type: 'ANR',
+    pushException(this.api, this.transports, error, {
+      category: ExceptionCategory.HANG,
+      type: ANR_TYPE,
       context,
-      fatal: true,
+      rawStacktrace: traceForRetrace,
       ...(stackFrames.length ? { stackFrames } : {}),
     });
   }
@@ -408,7 +257,7 @@ export class ANRInstrumentation extends BaseInstrumentation {
 
     this.anrEventSubscription?.remove();
     this.anrEventSubscription = null;
-    this.reportedAnrTimestamps.clear();
+    this.reportedTrackerAnrTimestamps.clear();
 
     if (Platform.OS === 'android') {
       const nativeModule = this.getNativeModule();
