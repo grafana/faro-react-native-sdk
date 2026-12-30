@@ -847,7 +847,7 @@ Good to know:
 - Queued signals keep the session they were captured in, even if `startNewSession()` runs before they are sent.
 - `beforeSend` runs when the queue is sent. With the console transport also enabled, it runs a second time for the console copy, so keep `beforeSend` free of side effects (for example, don't count or deduplicate signals in it).
 - Traces are batched by [`@grafana/faro-react-native-tracing`](../react-native-tracing/README.md) first, then pass through `batching` like other signals.
-- Moving to the background does not send the queue early. Queued signals are lost if the OS stops the app before the next send, so avoid very long `sendTimeout` values.
+- Moving to the background sends the `device.app.lifecycle` `background` event right away, but not the rest of the queue. Queued signals are lost if the OS stops the app before the next send, so avoid very long `sendTimeout` values.
 - Fatal JavaScript errors skip the queue and are sent right away, because the app may exit right after. An open user action can still hold a fatal error until the action ends, and delivery before the app exits is best effort. Other signals still queued when the app stops are lost.
 
 ### Session Configuration
@@ -873,7 +873,7 @@ The inactivity window is refreshed only by meaningful activity:
 | Activity source                                                           | Activity category |
 | ------------------------------------------------------------------------- | ----------------- |
 | Navigation and view changes                                               | Meaningful        |
-| Return from `background` to `active`                                      | Meaningful        |
+| Return to the foreground (`device.app.lifecycle` with `foreground`)       | Meaningful        |
 | Telemetry linked to a tracked user action                                 | Meaningful        |
 | React Native touch starts inside `FaroSessionActivityBoundary`            | Meaningful        |
 | Explicit `notifySessionActivity()` calls                                  | Meaningful        |
@@ -1059,9 +1059,9 @@ version is in `meta.sdk.integrations`.
 {app_name="my-app"} | json | device_is_physical="false"
 ```
 
-### AppState Tracking
+### App Lifecycle Tracking
 
-The SDK automatically tracks React Native app state changes (foreground/background/inactive). This is enabled by default and requires no additional configuration.
+The SDK automatically sends the OpenTelemetry `device.app.lifecycle` event when the app's lifecycle state changes. This is enabled by default and requires no additional configuration.
 
 ```tsx
 import { initializeFaro } from '@grafana/faro-react-native';
@@ -1075,63 +1075,42 @@ initializeFaro({
 });
 ```
 
-**App States:**
+The states are read from the platform in native code, not from React Native's `AppState`. Each event has exactly one attribute and carries the time the native code observed the change:
 
-- **active**: App is running in the foreground
-- **background**: User switched to another app or home screen
-- **inactive**: Transitional state (incoming call, control center on iOS)
-- **unknown**: Initial state before first change (iOS only)
-- **extension**: App extension is running (iOS only)
-
-**App State Events:**
-
-The SDK automatically emits `app_lifecycle_changed` events when the app state transitions:
+| Platform | Attribute           | Values                                                                                                                                   |
+| -------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| iOS      | `ios.app.state`     | `active`, `inactive`, `foreground`, `background`, `terminate`, from the `UIApplication` notifications                                    |
+| Android  | `android.app.state` | `created` (no activity visible yet in this process), `foreground` (the first activity started), `background` (the last activity stopped) |
 
 ```typescript
 {
-  event_name: "app_lifecycle_changed",
-  fromState: "active",      // Previous AppState (active | background | inactive | unknown | extension)
-  toState: "background",    // New state
-  duration: "5234",         // Time spent in previous state (ms)
-  timestamp: "1701518400000" // Unix timestamp
+  name: "device.app.lifecycle",
+  timestamp: "2026-12-15T09:12:04.318Z",
+  attributes: { "ios.app.state": "background" }
 }
 ```
 
-**Use Cases:**
+- The first event in each process is the starting state, when there is one: the state the app was in when native observation started. Then one event per change. A repeated value sends nothing.
+- Native code records changes before Faro starts, normally from process start. An app that starts Faro later, for example after the user gives consent, also sends the changes from before that, with their original times (the last 32 at most).
+- On iOS the starting state is `active` or `background`. `inactive` always means `willResignActive`, so an app that is inactive when the state is read sends no starting state, and its next change is the first event. A foreground cold start of a scene-based app sends `background`, then `foreground`, `active`. An app without scenes is inactive at launch, so it sends no starting state, then `active`.
+- On Android, a permission dialog, the notification shade or a rotation is not a change: the app stays visible.
+- Only `foreground` counts as meaningful session activity, and it is the return to the app: while the native module runs, React Native's `AppState` changing from `background` to `active` is not. The other values don't extend a session.
+- On Android a content provider starts observing before `Application.onCreate`, so a cold start sends `created`, then `foreground`. Without it (removed with `tools:node="remove"`), the starting state is derived when the SDK starts: `foreground` if an activity is started then. If the SDK can't tell `created` from `background`, it sends no starting state, and the first change is the first event.
+- `background` and `terminate` skip the batching queue and are sent right away. Delivery before the app is suspended or killed is still best effort, and `terminate` is usually lost because iOS doesn't call `willTerminate` for a suspended app. With batching on, an earlier state still in the queue, such as `inactive`, can arrive after them. Their timestamps keep the order.
+- An open user action doesn't hold lifecycle events or link them to itself, since they describe the app.
+- Other platforms send nothing.
 
-- Track user engagement (foreground vs background time)
-- Identify background-related crashes or errors
-- Measure session duration by app state
-- Optimize background task scheduling
-- Detect performance issues after returning from background
+**Migration:** earlier versions sent `app_lifecycle_changed` with `fromState`, `toState`, `duration` and `timestamp` in React Native `AppState` names. That event is no longer sent. Update dashboards and alerts that query it.
 
-**Example Queries (Grafana Explore with Loki):**
+`AppStateInstrumentation` still reports React Native's `AppState` through `getCurrentState()`, `getCurrentStateDuration()`, `isActive()` and `isBackground()`, and the last lifecycle value sent through `getLifecycleState()`.
+
+**Example Query (Grafana Explore with Loki):**
 
 ```logql
-# View all app state changes
+# View all lifecycle changes
 {app_name="my-app", kind="event"}
 | json
-| event_name="app_lifecycle_changed"
-
-# Count background transitions (toState="background")
-{app_name="my-app", kind="event"}
-| json
-| event_name="app_lifecycle_changed"
-| toState="background"
-
-# Count foreground transitions (toState="active")
-{app_name="my-app", kind="event"}
-| json
-| event_name="app_lifecycle_changed"
-| toState="active"
-
-# Average time in foreground (unwrap duration)
-{app_name="my-app", kind="event"}
-| json
-| event_name="app_lifecycle_changed"
-| fromState="active"
-| unwrap duration
-| avg
+| event_name="device.app.lifecycle"
 ```
 
 For a complete example of app state tracking in action, see the [demo](../../demo) application.

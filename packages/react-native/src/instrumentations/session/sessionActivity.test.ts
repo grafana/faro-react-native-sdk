@@ -2,7 +2,7 @@ import { EVENT_VIEW_CHANGED, TransportItemType } from '@grafana/faro-core';
 import type { TransportItem } from '@grafana/faro-core';
 
 import { EVENT_NAVIGATION } from '../../navigation/utils';
-import { EVENT_APP_STATE_CHANGED } from '../appState';
+import { ANDROID_APP_STATE_ATTRIBUTE, EVENT_APP_LIFECYCLE, IOS_APP_STATE_ATTRIBUTE } from '../appState';
 
 import { classifySessionActivity, isRecoveredCrashItem, SessionActivityKind } from './sessionActivity';
 
@@ -19,10 +19,17 @@ describe('session activity classification', () => {
     ['view changes', item(TransportItemType.EVENT, { name: EVENT_VIEW_CHANGED })],
     ['navigation', item(TransportItemType.EVENT, { name: EVENT_NAVIGATION })],
     [
-      'foreground returns',
+      'iOS foreground returns',
       item(TransportItemType.EVENT, {
-        name: EVENT_APP_STATE_CHANGED,
-        attributes: { fromState: 'background', toState: 'active' },
+        name: EVENT_APP_LIFECYCLE,
+        attributes: { [IOS_APP_STATE_ATTRIBUTE]: 'foreground' },
+      }),
+    ],
+    [
+      'Android foreground returns',
+      item(TransportItemType.EVENT, {
+        name: EVENT_APP_LIFECYCLE,
+        attributes: { [ANDROID_APP_STATE_ATTRIBUTE]: 'foreground' },
       }),
     ],
     ['tracked actions', item(TransportItemType.EXCEPTION, { action: { name: 'checkout' } })],
@@ -30,21 +37,41 @@ describe('session activity classification', () => {
     expect(classifySessionActivity(transportItem)).toBe(SessionActivityKind.Meaningful);
   });
 
-  it.each([
+  it.each<[string, TransportItem]>([
     ['generic events', item(TransportItemType.EVENT, { name: 'poll_complete' })],
     ['unmarked HTTP events', item(TransportItemType.EVENT, { name: 'faro.tracing.fetch' })],
+    ...['active', 'inactive', 'background', 'terminate'].map(
+      (state) =>
+        [
+          `iOS ${state} lifecycle events`,
+          item(TransportItemType.EVENT, {
+            name: EVENT_APP_LIFECYCLE,
+            attributes: { [IOS_APP_STATE_ATTRIBUTE]: state },
+          }),
+        ] as [string, TransportItem]
+    ),
+    ...['created', 'background'].map(
+      (state) =>
+        [
+          `Android ${state} lifecycle events`,
+          item(TransportItemType.EVENT, {
+            name: EVENT_APP_LIFECYCLE,
+            attributes: { [ANDROID_APP_STATE_ATTRIBUTE]: state },
+          }),
+        ] as [string, TransportItem]
+    ),
     [
-      'background lifecycle events',
+      'the legacy background-to-active app_lifecycle_changed event',
       item(TransportItemType.EVENT, {
-        name: EVENT_APP_STATE_CHANGED,
-        attributes: { toState: 'background' },
+        name: 'app_lifecycle_changed',
+        attributes: { fromState: 'background', toState: 'active' },
       }),
     ],
     [
-      'returns from an inactive overlay',
+      'a foreground value under another event name',
       item(TransportItemType.EVENT, {
-        name: EVENT_APP_STATE_CHANGED,
-        attributes: { fromState: 'inactive', toState: 'active' },
+        name: 'custom_lifecycle',
+        attributes: { [IOS_APP_STATE_ATTRIBUTE]: 'foreground' },
       }),
     ],
     ['logs', item(TransportItemType.LOG, { message: 'heartbeat' })],

@@ -5,7 +5,7 @@ import { mockConfig, MockTransport } from '@grafana/faro-test-utils';
 import { SamplingRate } from '../../config/sampling';
 import { initializeFaro } from '../../initialize';
 import { EVENT_NAVIGATION } from '../../navigation/utils';
-import { EVENT_APP_STATE_CHANGED } from '../appState';
+import { ANDROID_APP_STATE_ATTRIBUTE, EVENT_APP_LIFECYCLE, IOS_APP_STATE_ATTRIBUTE } from '../appState';
 
 import { SessionInstrumentation } from './index';
 import type { FaroUserSession } from './sessionManager';
@@ -294,14 +294,60 @@ describe('SessionInstrumentation beforeSend hook', () => {
       lastActivity: Date.now() - 15 * 60 * 1000,
     });
 
-    faro.api.pushEvent(EVENT_APP_STATE_CHANGED, { fromState: 'background', toState: 'active' });
+    faro.api.pushEvent(EVENT_APP_LIFECYCLE, { [IOS_APP_STATE_ATTRIBUTE]: 'foreground' });
 
     const nextSession = getVolatileSession();
     const lifecycleEvent = transport.items.find(
-      (item) => item.type === TransportItemType.EVENT && item.payload.name === EVENT_APP_STATE_CHANGED
+      (item) => item.type === TransportItemType.EVENT && item.payload.name === EVENT_APP_LIFECYCLE
     );
     expect(nextSession.sessionId).not.toBe(previousSession.sessionId);
     expect(lifecycleEvent?.meta.session?.id).toBe(nextSession.sessionId);
+  });
+
+  it.each(['active', 'inactive', 'background', 'terminate'])(
+    'does not refresh inactivity for a passive %s lifecycle event',
+    async (state) => {
+      transport = new MockTransport();
+      const faro = await initializeFaro(
+        mockConfig({
+          url: 'http://localhost:12345/collect',
+          transports: [transport],
+          instrumentations: [new SessionInstrumentation()],
+          sessionTracking: { enabled: true, persistent: false },
+        })
+      );
+      const session = getVolatileSession();
+      const previousActivity = Date.now() - 5 * 60 * 1000;
+      VolatileSessionsManager.storeUserSession({ ...session, lastActivity: previousActivity });
+
+      faro.api.pushEvent(EVENT_APP_LIFECYCLE, { [IOS_APP_STATE_ATTRIBUTE]: state });
+
+      expect(VolatileSessionsManager.fetchUserSession()).toMatchObject({
+        sessionId: session.sessionId,
+        lastActivity: previousActivity,
+      });
+    }
+  );
+
+  it('refreshes inactivity for a foreground lifecycle event', async () => {
+    transport = new MockTransport();
+    const faro = await initializeFaro(
+      mockConfig({
+        url: 'http://localhost:12345/collect',
+        transports: [transport],
+        instrumentations: [new SessionInstrumentation()],
+        sessionTracking: { enabled: true, persistent: false },
+      })
+    );
+    const session = getVolatileSession();
+    VolatileSessionsManager.storeUserSession({ ...session, lastActivity: Date.now() - 5 * 60 * 1000 });
+
+    faro.api.pushEvent(EVENT_APP_LIFECYCLE, { [ANDROID_APP_STATE_ATTRIBUTE]: 'foreground' });
+
+    expect(VolatileSessionsManager.fetchUserSession()).toMatchObject({
+      sessionId: session.sessionId,
+      lastActivity: Date.now(),
+    });
   });
 
   it('preserves the crash-time session on recovered crashes', async () => {

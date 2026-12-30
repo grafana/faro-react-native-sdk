@@ -42,6 +42,7 @@ class FaroReactNativeModule(reactContext: ReactApplicationContext) :
     private var anrTracker: ANRTracker? = null
     private val sessionPersistenceOwner = Any()
     private val dynamicDeviceStateOwner = Any()
+    private val appLifecycleOwner = Any()
 
     override fun getName(): String = NAME
 
@@ -69,7 +70,34 @@ class FaroReactNativeModule(reactContext: ReactApplicationContext) :
         return FaroSessionProcess.releasePersistence(sessionPersistenceOwner)
     }
 
+    /**
+     * Starts delivering `android.app.state` changes as `onAppLifecycleChanged` events, each with
+     * `state`, the `timestamp` it was observed (epoch milliseconds) and `isStartingState`, true for
+     * the process's first state. Changes observed before this
+     * call, including the starting state, are delivered first. JavaScript subscribes before calling.
+     */
+    @ReactMethod
+    fun startAppLifecycle() {
+        (reactApplicationContext.applicationContext as? android.app.Application)?.let {
+            FaroAppLifecycle.register(it, reactApplicationContext.currentActivity)
+        }
+        FaroAppLifecycle.attach(appLifecycleOwner) { change ->
+            val payload = Arguments.createMap().apply {
+                putString("state", change.state)
+                putDouble("timestamp", change.timestampMs)
+                putBoolean("isStartingState", change.isStartingState)
+            }
+            sendEvent(FaroAppLifecycle.EVENT_NAME, payload)
+        }
+    }
+
+    @ReactMethod
+    fun stopAppLifecycle() {
+        FaroAppLifecycle.detach(appLifecycleOwner)
+    }
+
     override fun invalidate() {
+        FaroAppLifecycle.detach(appLifecycleOwner)
         AndroidFrameVisits.stop(reactApplicationContext)
         performanceExecutor.shutdown()
         FaroSessionProcess.releasePersistence(sessionPersistenceOwner)

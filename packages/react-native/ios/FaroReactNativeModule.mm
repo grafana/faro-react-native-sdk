@@ -29,7 +29,37 @@ static __weak FaroReactNativeModule *FaroSessionPersistenceOwner;
 
 @implementation FaroReactNativeModule
 
+// Observe the app lifecycle from when the binary loads, before UIApplicationMain, so the starting
+// state and the first changes are kept until JavaScript starts. RCT_EXPORT_MODULE owns +load.
+__attribute__((constructor)) static void FaroAppLifecycleInstallAtLoad(void)
+{
+  [FaroAppLifecycle install];
+}
+
 RCT_EXPORT_MODULE(FaroReactNativeModule)
+
+- (NSArray<NSString *> *)supportedEvents
+{
+  return @[ FaroAppLifecycle.eventName ];
+}
+
+/// Starts delivering `ios.app.state` changes as `onAppLifecycleChanged` events, each with `state` and
+/// the `timestamp` it was observed (epoch milliseconds). Changes observed before this call, including
+/// the starting state, are delivered first. JavaScript subscribes before calling.
+RCT_EXPORT_METHOD(startAppLifecycle)
+{
+  [FaroAppLifecycle install];
+  __weak FaroReactNativeModule *weakSelf = self;
+  [FaroAppLifecycle attachWithOwner:self sink:^(NSString *state, double timestamp, BOOL isStartingState) {
+    [weakSelf sendEventWithName:FaroAppLifecycle.eventName
+                           body:@{ @"state" : state, @"timestamp" : @(timestamp), @"isStartingState" : @(isStartingState) }];
+  }];
+}
+
+RCT_EXPORT_METHOD(stopAppLifecycle)
+{
+  [FaroAppLifecycle detachWithOwner:self];
+}
 
 // UIScreen is main-thread-only. With this, React Native creates the module on the main queue, so
 // init can cache the static screen metrics. Synchronous methods run on the JS thread.
@@ -129,6 +159,10 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(releaseSessionPersistence)
 
 - (void)invalidate
 {
+  [FaroAppLifecycle detachWithOwner:self];
+  if ([RCTEventEmitter instancesRespondToSelector:@selector(invalidate)]) {
+    [super invalidate];
+  }
   [self releaseSessionPersistenceOwnership];
   [self detachDynamicDeviceState];
 }
