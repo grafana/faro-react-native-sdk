@@ -1846,7 +1846,7 @@ __metadata:
     "@grafana/faro-react-native-tracing": "link:../packages/react-native-tracing"
     "@react-native-async-storage/async-storage": "npm:^1.21.0"
     "@react-native-community/cli": "npm:21.1.2"
-    "@react-native-community/netinfo": "npm:^11.4.1"
+    "@react-native-community/netinfo": "npm:^12.0.0"
     "@react-native/babel-preset": "npm:0.89.1"
     "@react-native/codegen": "npm:0.89.1"
     "@react-native/community-cli-plugin": "npm:0.89.1"
@@ -3850,13 +3850,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@react-native-community/netinfo@npm:^11.4.1":
-  version: 11.5.2
-  resolution: "@react-native-community/netinfo@npm:11.5.2"
+"@react-native-community/netinfo@npm:^12.0.0":
+  version: 12.1.6
+  resolution: "@react-native-community/netinfo@npm:12.1.6"
   peerDependencies:
     react: "*"
     react-native: ">=0.59"
-  checksum: 10c0/d5301d7d8b363753b6980f5d17dc47ad4933fc46e4010aceb937c0f673b35a6648f259df930b2b48d99344a90ff7a187344486100c4874462d88545f1647bef5
+  checksum: 10c0/355137ea791e35ac2487527155e34e1e09364371ee3e6411255aad1a9eb2bcbb204091a99c801821ee4fd6d60f70aa5089535d3ede50f736ebaa1264ba15b0b2
   languageName: node
   linkType: hard
 
